@@ -1,0 +1,26 @@
+# تقرير تكافؤ الميزات (Feature Parity Report): الكود الأصلي مقابل مخطط v4 و Functions
+
+يوضح هذا التقرير تغطية جميع الميزات الموجودة في ملفات SocialX الأصلية (`auth.js`, `posts.js`, `composer.js`, `follows.js`, `match.js`, `chat.js`, `inbox.js`, `profile.js`, `settings.js`, `stories.js`, `notifications.js`, `avatars.js`, `nav.js`) بدون حذف أي ميزة:
+
+| # | الميزة الأصلية والملف المرجعي | التغطية في المخطط الجديد (TablesDB) | التغطية في Appwrite Functions / SDK | ملاحظات الأمان والترقية |
+|---|---|---|---|---|
+| 1 | تسجيل حساب / دخول / استعادة / تغيير بريد وكلمة مرور وخروج (`auth.js`, `settings.js`) | متكامل مع `Appwrite Account` + `profiles` | `browser-client.js` (`Account`) + `sx_manage_profile` | استبدال الجلسات بـ `Account` + `createJWT()` عند استدعاء الدوال |
+| 2 | الملف الشخصي: اسم مستخدم `^[\p{L}\p{N}_]{3,20}$`، نبذة `<=150`، صورة (`profile.js`, `avatars.js`) | `profiles` (`username`, `bio`, `avatar_url`, `created_at`) | `sx_manage_profile` | منع انتحال `user_id` وحماية `created_at` وحذف الصورة القديمة من Storage |
+| 3 | نشر منشورات نصية (`<=1500`) وصور (`JPG/PNG/WEBP`) (`posts.js`, `composer.js`) | `posts` (`content`, `image_url`, `created_at`) | `sx_manage_post` + `socialx_media` | فحص الطول والمحتوى الإلزامي وحماية `user_id` |
+| 4 | الريلز والفيديو (`MP4/WEBM/MOV <= 30MB` ومدة 90 ثانية + غلاف) (`posts.js`, `composer.js`) | `posts` (`video_url`, `image_url`) + `socialx_media` (`30 MiB`) | `sx_manage_post` + `browser-client.js` | مطابق لحد 30MB؛ خيار المعالجة الخادمي قابل للتهيئة عبر `SX_VIDEO_UPLOAD_MODE` |
+| 5 | تعديل نص المنشور وتوثيق وقت التعديل (`edited_at`) (`posts.js`) | `posts.edited_at` | `sx_manage_post` (`action: 'update'`) | يسمح بتحديث `content` + `edited_at` فقط لصاحب المنشور |
+| 6 | حذف المنشور + تنظيف الوسائط والتعليقات والإعجابات (`posts.js`) | `posts`, `post_likes`, `post_comments`, `saved_posts` | `sx_manage_post` (`action: 'delete'`) | حذف متسلسل مضمون من الخادم مع إزالة الملفات من `socialx_media` |
+| 7 | الإعجاب بالمنشورات ومنع التكرار (`posts.js`) | `post_likes` + فهرس فريد `(post_id, user_id)` | `sx_manage_interaction` (`likePost`/`unlikePost`) | إرسال إشعار `like` تلقائياً لصاحب المنشور |
+| 8 | التعليقات (`<=300`) والردود المتداخلة + تعديل (`edited_at`) + حذف (`posts.js`) | `post_comments` (`body`, `parent_comment_id`, `edited_at`) | `sx_manage_interaction` (`addComment`/`editComment`/`deleteComment`) | التحقق من انتماء `parent_comment_id` لنفس المنشور وإشعار صاحب المنشور/التعليق |
+| 9 | حفظ المنشورات وإخفاء المنشورات/التعليقات (`posts.js`, `settings.js`) | `saved_posts`, `hidden_items` (`target_type`) | `sx_manage_user_data` | ترقية من `localStorage` فقط إلى مزامنة آمنة عبر الأجهزة (أو وضع `hybrid`) |
+| 10 | المتابعة وإلغاء المتابعة وعدادات المتابعين (`follows.js`, `profile.js`) | `follows` + فهرس فريد `(follower_id, following_id)` | `sx_manage_interaction` (`follow`/`unfollow`) | منع متابعة النفس وإشعار `follow` تلقائي |
+| 11 | القصص المؤقتة 24 ساعة (صورة/فيديو `<=60s` + وصف `<=200` + حذف مبكر) (`stories.js`, `composer.js`) | `stories` (`kind`, `caption`, `expires_at`) | `sx_manage_story` + `sx_clean_expired_stories` | `expires_at` يُحسب من الخادم، وتصفية بالاستعلام + تنظيف CRON تلقائي |
+| 12 | الإشعارات بالزمن الحقيقي (`like`, `comment`, `follow`, `match`) وتعليم مقروء (`notifications.js`, `nav.js`) | `notifications` (`type`, `read`, `actor_id`) | `sx_create_notification` + `Realtime` | منع تزوير `actor_id` وحصر تحديث `read: true` بالخادم |
+| 13 | التعارف 18+ وإعدادات الظهور والاهتمامات (`match.js`) | `match_profiles` (`age min:18`, `interests: varchar[]`, `visible`) | `sx_manage_match_profile` | إغلاق `Table Read` كلياً وفحص الأهلية و`visible` على الخادم (تنبيه: التوثيق القانوني للعمر يتطلب KYC عند الحاجة) |
+| 14 | الاكتشاف والتصفية (العمر، نفس المدينة، وجود صورة، استبعاد التخطيات والإعجابات والحظر) (`match.js`) | `match_profiles`, `match_likes`, `match_passes`, `match_blocks` | `sx_manage_match_profile` (`discover`) | استبعاد المحظورين في الاتجاهين وعدم كشف أصحاب الإعجابات السرية |
+| 15 | التطابق المتبادل والإعجاب والتخطي وإعادة التخطيات (`match.js`, `settings.js`) | `match_likes`, `match_passes` | `sx_handle_match_swipe` + `sx_manage_match_safety` | كشف التطابق المتبادل يتم حصراً في الخادم دون كشف `match_likes` غير المتبادلة |
+| 16 | الحظر ثنائي الاتجاه وإزالة الإعجابات عند الحظر وإلغاء الحظر (`match.js`, `settings.js`) | `match_blocks`, `match_likes` | `sx_manage_match_safety` | إزالة الإعجابات بالاتجاهين تلقائياً فور الحظر ومنع أي تفاعل أو مراسلة |
+| 17 | بلاغات الأمان المعزولة (`match.js`) | `match_reports` (`reporter`, `reported`, `reason`) | `sx_submit_report` | عزل تام عن الخصوم والمستخدمين؛ مراجعة المشرفين فقط |
+| 18 | الدردشة الفورية بين المتطابقين وتوثيق القراءة `read_at` (`chat.js`, `inbox.js`) | `messages` (`message`, `read_at`, `created_at`) | `sx_send_message_secure` + `Realtime` | القراءة للمرسل والمستقبل فقط؛ تحديث `read_at` للمستلم عبر Function فقط |
+| 19 | الإعدادات والمظهر وتحديد الوقت اليومي (`settings.js`) | `user_settings` (`data` JSON حتى 5000 حرف) | `sx_manage_user_data` | حماية `user_id` والتهيئة بين الأجهزة |
+| 20 | تصدير بياناتي JSON وحذف كل منشوراتي (`settings.js`) | جميع جداول المستخدم الـ 11 المرتبطة | `sx_manage_user_data` (`exportMyData`) + `sx_manage_post` (`deleteAllMyPosts`) | حصر التصدير والحذف بهوية المتصل الموثقة في JWT فقط |
