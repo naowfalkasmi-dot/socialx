@@ -30,7 +30,7 @@ const FORBIDDEN = [
   ['APPWRITE_API_KEY', /APPWRITE_API_KEY/],
   ['setKey()', /\.setKey\s*\(/],
   ['x-appwrite-key', /x-appwrite-key/i],
-  ['node-appwrite', /node-appwrite/],
+  ['node-appwrite', /node-appwrite/]
   ['server-config.js', /server-config\.js/]
 ];
 
