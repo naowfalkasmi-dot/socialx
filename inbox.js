@@ -38,7 +38,7 @@
   footer.append(' ', btn);
 
   btn.onclick = () => {
-    ['home', 'profile', 'about', 'people', 'datingPage'].forEach((id) => {
+    ['home', 'profile', 'about', 'people', 'datingPage', 'settings', 'settingsEdit'].forEach((id) => {
       const el = $(id);
       if (el) el.classList.add('hidden');
     });

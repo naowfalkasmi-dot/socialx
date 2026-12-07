@@ -23,6 +23,7 @@
   }
 
   const box = document.createElement('div');
+  box.id = 'authModal';
   box.className = 'modal hidden';
   box.style.zIndex = '9';
   box.innerHTML =
@@ -38,6 +39,7 @@
   document.body.append(box);
 
   const out = document.createElement('button');
+  out.id = 'authLogoutBtn';
   out.className = 'ghost hidden';
   out.textContent = '⏻ خروج';
   const footerEl = document.querySelector('footer');
@@ -133,7 +135,7 @@
           msg.textContent = '';
         }
       } else if (mode === 'forgot') {
-        const { data, error } = await sb.auth.resetPasswordForEmail(email, {
+        const { error } = await sb.auth.resetPasswordForEmail(email, {
           redirectTo: location.origin + location.pathname
         });
         if (error) {

@@ -17,7 +17,9 @@
       '<circle cx="8.5" cy="10.5" r=".9"/><circle cx="12" cy="10.5" r=".9"/><circle cx="15.5" cy="10.5" r=".9"/>',
     profile:
       '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/>' +
-      '<path d="M6.5 18c1.3-2.2 3.2-3.2 5.5-3.2s4.2 1 5.5 3.2"/>'
+      '<path d="M6.5 18c1.3-2.2 3.2-3.2 5.5-3.2s4.2 1 5.5 3.2"/>',
+    about:
+      '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><circle cx="12" cy="8" r=".75" fill="currentColor"/>'
   };
   const svg = (key, w) =>
     '<svg width="' + (w || 24) + '" height="' + (w || 24) + '" viewBox="0 0 24 24" fill="none" ' +
@@ -30,13 +32,15 @@
     { key: 'plus', label: 'جديد', sections: [], go: () => $('newPost') },
     { key: 'match', label: 'تعارف', sections: ['datingPage'], go: () => findBtn('تعارف') },
     { key: 'chat', label: 'دردشة', sections: ['inbox'], go: () => findBtn('دردشة') },
-    { key: 'profile', label: 'حسابي', sections: ['profile', 'settings'], go: () => pageBtn('profile') }
+    { key: 'profile', label: 'حسابي', sections: ['profile', 'settings', 'settingsEdit'], go: () => pageBtn('profile') },
+    { key: 'about', label: 'معلومات', sections: ['about'], go: () => pageBtn('about') }
   ];
 
   const bar = document.createElement('nav');
+  bar.id = 'sxBottomNav';
   bar.style.cssText =
     'position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:4;' +
-    'display:flex;justify-content:space-around;align-items:center;padding:6px 8px;border-radius:28px;' +
+    'display:flex;justify-content:space-around;align-items:center;padding:6px 6px;border-radius:28px;' +
     'background:rgba(21,16,34,.94);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);' +
     'border:1px solid #4a2d6b;box-shadow:0 10px 34px rgba(120,63,224,.35)';
 
@@ -44,6 +48,7 @@
   items.forEach((it) => {
     const b = document.createElement('button');
     b.setAttribute('aria-label', it.label);
+    b.dataset.navKey = it.key;
     const ic = document.createElement('span');
     ic.style.cssText = 'display:grid;place-items:center';
     const lb = document.createElement('span');
@@ -52,21 +57,22 @@
 
     if (it.key === 'plus') {
       b.style.cssText =
-        'width:54px;height:54px;border-radius:50%;margin-top:-26px;color:#fff;border:3px solid #0e0b17;' +
+        'width:50px;height:50px;border-radius:50%;margin-top:-24px;color:#fff;border:3px solid #0e0b17;' +
         'background:linear-gradient(135deg,#783fe0,#e68bff);box-shadow:0 6px 20px rgba(182,90,240,.6);' +
         'display:grid;place-items:center;padding:0';
-      ic.innerHTML = svg('plus', 26);
+      ic.innerHTML = svg('plus', 25);
       b.append(ic);
     } else {
       b.style.cssText =
-        'background:none;border:0;color:#bca9d5;padding:9px 11px;border-radius:20px;' +
-        'display:flex;align-items:center;gap:6px;position:relative';
+        'background:none;border:0;color:#bca9d5;padding:8px 9px;border-radius:20px;' +
+        'display:flex;align-items:center;gap:5px;position:relative';
       ic.innerHTML = svg(it.key);
       b.append(ic, lb);
     }
     b.onclick = () => {
       const target = it.go();
       if (target) target.click();
+      setTimeout(tick, 20);
       setTimeout(tick, 120);
     };
     btns[it.key] = { b, ic, lb };

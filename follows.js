@@ -23,14 +23,18 @@
   footer.insertBefore(btn, footer.querySelector('[data-page="profile"]'));
 
   btn.onclick = () => {
-    ['home', 'profile', 'about'].forEach((id) => document.getElementById(id).classList.add('hidden'));
+    ['home', 'profile', 'about', 'datingPage', 'inbox', 'settings', 'settingsEdit'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('hidden');
+    });
     sec.classList.remove('hidden');
     window.scrollTo(0, 0);
     load();
   };
-  document.querySelectorAll('[data-page]').forEach((b) =>
-    b.addEventListener('click', () => sec.classList.add('hidden'))
-  );
+  footer.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b !== btn) sec.classList.add('hidden');
+  });
 
   async function load() {
     if (!me) return;
