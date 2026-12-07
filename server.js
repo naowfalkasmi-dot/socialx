@@ -25,6 +25,9 @@ app.get('/socialx-github-pages.txt', (req, res) => {
 app.use((req, res, next) => {
   const blocked = [
     '/server.js',
+    '/server-config.js',
+    '/permissions.js',
+    '/main.js',
     '/package.json',
     '/package-lock.json',
     '/metadata.json',
