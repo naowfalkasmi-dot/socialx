@@ -109,18 +109,21 @@
   nav.textContent = '💜 تعارف';
   document.querySelector('footer').append(nav);
 
+  const footerEl = document.querySelector('footer');
   nav.onclick = () => {
-    ['home', 'profile', 'about', 'people']
+    ['home', 'profile', 'about', 'people', 'inbox', 'settings', 'settingsEdit']
       .forEach(id => $(id)?.classList.add('hidden'));
     page.classList.remove('hidden');
+    window.scrollTo(0, 0);
     init();
   };
 
-  document.querySelectorAll('[data-page]').forEach(b => {
-    b.addEventListener('click', () => {
-      page.classList.add('hidden');
+  if (footerEl) {
+    footerEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b && b !== nav) page.classList.add('hidden');
     });
-  });
+  }
 
   const msg = text => {
     $('datingMessage').textContent = text || '';

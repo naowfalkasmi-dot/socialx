@@ -21,15 +21,19 @@ import {
 } from 'node-appwrite';
 import {
   APPWRITE_PUBLIC_CONFIG,
-  DECISION_FLAGS,
+  DEFAULT_DECISION_FLAGS,
   STORAGE_SPEC,
-  TABLES
-} from './appwrite/config.js';
+  TABLES,
+  getServerAppwriteConfig,
+  getServerDecisionFlags
+} from './appwrite/server-config.js';
 import {
   buildTablePolicies,
   getStorageBucketPermissions,
   validatePermissionsConsistency
 } from './appwrite/permissions.js';
+
+export const DECISION_FLAGS = DEFAULT_DECISION_FLAGS;
 
 // ==========================================
 // 1. تحليل معاملات سطر الأوامر (CLI Flags)
@@ -42,24 +46,23 @@ export function parseCliFlags(argv = process.argv.slice(2), env = process.env) {
     throw new Error('تعارض في المعاملات: لا يمكن تمرير --apply و --dry-run معاً.');
   }
 
-  const endpoint = env.APPWRITE_ENDPOINT || APPWRITE_PUBLIC_CONFIG.endpoint;
-  const projectId = env.APPWRITE_PROJECT_ID || APPWRITE_PUBLIC_CONFIG.projectId;
-  const databaseId = env.APPWRITE_DATABASE_ID || APPWRITE_PUBLIC_CONFIG.databaseId;
-  const apiKey = env.APPWRITE_API_KEY || '';
+  const srvCfg = getServerAppwriteConfig(env);
+  const decisionFlags = getServerDecisionFlags(env);
 
-  if (hasApply && !apiKey) {
+  if (hasApply && !srvCfg.apiKey) {
     throw new Error('لا يمكن تشغيل --apply بدون APPWRITE_API_KEY صالح.');
   }
 
   return {
     isApplyMode: hasApply,
     isDryRunMode: !hasApply,
-    endpoint,
-    projectId,
-    databaseId,
-    databaseName: APPWRITE_PUBLIC_CONFIG.databaseName,
-    storageBucketId: APPWRITE_PUBLIC_CONFIG.storageBucketId,
-    apiKey,
+    endpoint: srvCfg.endpoint,
+    projectId: srvCfg.projectId,
+    databaseId: srvCfg.databaseId,
+    databaseName: srvCfg.databaseName,
+    storageBucketId: srvCfg.storageBucketId,
+    apiKey: srvCfg.apiKey,
+    decisionFlags,
     ledgerPath: env.SX_SCHEMA_LEDGER_PATH || path.resolve(process.cwd(), '.appwrite-schema-ledger.json')
   };
 }
@@ -283,12 +286,13 @@ export function buildSchemaDefinitions(flags = DECISION_FLAGS) {
     {
       tableId: TABLES.NOTIFICATIONS,
       name: 'Notifications',
-      description: 'إشعارات التفاعلات والمتابعات والتطابقات الخاصة بالمستلم',
+      description: 'إشعارات التفاعلات والمتابعات والتطابقات الموثقة والممنوعة من التكرار عبر event_key',
       columns: [
         { key: 'user_id', type: 'varchar', size: 36, required: true, description: 'المستلم' },
         { key: 'actor_id', type: 'varchar', size: 36, required: true, description: 'المستخدم الفاعل' },
         { key: 'type', type: 'varchar', size: 30, required: true, description: 'like | comment | follow | match' },
         { key: 'body', type: 'varchar', size: 300, required: false, description: 'نص الإشعار' },
+        { key: 'event_key', type: 'varchar', size: 120, required: false, description: 'مفتاح فريد لمنع تكرار الإشعار للحدث نفسه' },
         // ملاحظة Appwrite: لا يُسمح بتمرير xdefault عند required: true
         { key: 'read', type: 'boolean', required: false, xdefault: false, description: 'حالة القراءة (افتراضي false)' },
         { key: 'created_at', type: 'datetime', required: true, description: 'وقت الإشعار' }
@@ -296,7 +300,8 @@ export function buildSchemaDefinitions(flags = DECISION_FLAGS) {
       indexes: [
         { key: 'idx_notifs_user', type: TablesDBIndexType.Key, columns: ['user_id'], orders: [OrderBy.Asc] },
         { key: 'idx_notifs_read', type: TablesDBIndexType.Key, columns: ['read'], orders: [OrderBy.Asc] },
-        { key: 'idx_notifs_created', type: TablesDBIndexType.Key, columns: ['created_at'], orders: [OrderBy.Desc] }
+        { key: 'idx_notifs_created', type: TablesDBIndexType.Key, columns: ['created_at'], orders: [OrderBy.Desc] },
+        { key: 'unique_notif_event', type: TablesDBIndexType.Unique, columns: ['event_key'], orders: [OrderBy.Asc] }
       ]
     },
     {
@@ -567,22 +572,53 @@ export function compareIndexes(desired, existing) {
   return diffs;
 }
 
+const DANGEROUS_BUCKET_EXTENSIONS = new Set([
+  'html', 'htm', 'js', 'mjs', 'cjs', 'svg', 'exe', 'bat', 'cmd', 'sh', 'php', 'jsp', 'asp', 'aspx', 'dll'
+]);
+
 export function compareStorageBucket(spec = STORAGE_SPEC, remoteBucket, flags = DECISION_FLAGS) {
+  const desiredPerms = getStorageBucketPermissions(flags).bucketPermissions;
   if (!remoteBucket) {
-    return { exists: false, diffs: [`باكت التخزين [${spec.bucketId}] غير موجود في Appwrite`] };
+    return {
+      exists: false,
+      diffs: [`باكت التخزين [${spec.bucketId}] غير موجود في Appwrite`],
+      criticalSecurityFailures: [],
+      expectedPermissionsNote: desiredPerms.join(', ')
+    };
   }
+
   const diffs = [];
-  if (remoteBucket.enabled === false) diffs.push('باكت التخزين معطّل (enabled: false)');
+  const criticalSecurityFailures = [];
+
+  if (remoteBucket.enabled === false) {
+    diffs.push('باكت التخزين معطّل (enabled: false)');
+  }
   if (remoteBucket.fileSecurity !== spec.fileSecurity) {
-    diffs.push(`fileSecurity مختلف: مطلوب [${spec.fileSecurity}] مقابل موجود [${remoteBucket.fileSecurity}]`);
+    const msg = `خرق عزل الملفات (fileSecurity): مطلوب [${spec.fileSecurity}] مقابل موجود [${remoteBucket.fileSecurity}]`;
+    diffs.push(msg);
+    criticalSecurityFailures.push(msg);
   }
   if (typeof remoteBucket.maximumFileSize !== 'number' || remoteBucket.maximumFileSize < spec.maximumFileSize) {
     diffs.push(`الحد الأقصى لحجم الملف أقل من المطلوب (30MB): موجود [${remoteBucket.maximumFileSize}]`);
   }
+
+  const allowedSet = new Set(spec.allowedFileExtensions.map(e => String(e).toLowerCase()));
   const existingExts = new Set((remoteBucket.allowedFileExtensions || []).map(e => String(e).toLowerCase()));
   const missingExts = spec.allowedFileExtensions.filter(ext => !existingExts.has(ext));
   if (missingExts.length > 0) {
     diffs.push(`امتدادات ملفات ناقصة في الباكت: ${missingExts.join(', ')}`);
+  }
+  const unexpectedExts = [...existingExts].filter(ext => !allowedSet.has(ext));
+  if (unexpectedExts.length > 0) {
+    diffs.push(`امتدادات غير معتمدة في الباكت: ${unexpectedExts.join(', ')}`);
+    const dangerousFound = unexpectedExts.filter(ext => DANGEROUS_BUCKET_EXTENSIONS.has(ext));
+    if (dangerousFound.length > 0) {
+      criticalSecurityFailures.push(`خطر XSS/تنفيذ ملفات: امتدادات خطرة مفعلة في الباكت [${dangerousFound.join(', ')}]`);
+    }
+  }
+
+  if (spec.compression && remoteBucket.compression !== spec.compression) {
+    diffs.push(`الضغط compression مختلف: مطلوب [${spec.compression}] مقابل موجود [${remoteBucket.compression}]`);
   }
   if (remoteBucket.antivirus !== spec.antivirus) {
     diffs.push(`فحص الفيروسات antivirus مختلف: مطلوب [${spec.antivirus}] مقابل موجود [${remoteBucket.antivirus}]`);
@@ -590,21 +626,34 @@ export function compareStorageBucket(spec = STORAGE_SPEC, remoteBucket, flags = 
   if (remoteBucket.encryption !== spec.encryption) {
     diffs.push(`التشفير encryption مختلف: مطلوب [${spec.encryption}] مقابل موجود [${remoteBucket.encryption}]`);
   }
+  if (remoteBucket.transformations !== spec.transformations) {
+    diffs.push(`تحويلات الوسائط transformations مختلف: مطلوب [${spec.transformations}] مقابل موجود [${remoteBucket.transformations}]`);
+  }
   if (remoteBucket.stripMetadata !== spec.stripMetadata) {
     diffs.push(`إزالة البيانات الوصفية stripMetadata مختلف: مطلوب [${spec.stripMetadata}] مقابل موجود [${remoteBucket.stripMetadata}]`);
   }
-  const desiredPerms = getStorageBucketPermissions(flags).bucketPermissions;
+
   const remotePerms = normalizePermissions(remoteBucket.$permissions ?? remoteBucket.permissions);
   if (remotePerms.length === 0) {
-    diffs.push('صلاحيات باكت التخزين فارغة (لن يتمكن المستخدمون من الرفع أو القراءة حسب السياسة)');
+    diffs.push('صلاحيات باكت التخزين فارغة (لن يتمكن المستخدمون من رفع الوسائط)');
   }
-  if (remotePerms.includes('read("any")') && flags.SOCIAL_READ_VISIBILITY === 'users_only') {
-    diffs.push('باكت التخزين يمنح read("any") بينما سياسة الخصوصية تضبط SOCIAL_READ_VISIBILITY على users_only');
+  if (remotePerms.includes('read("any")') || remotePerms.includes('read("users")')) {
+    const msg = 'خرق أمني حرج: باكت التخزين يمنح صلاحية read على مستوى الباكت مما يتجاوز fileSecurity ويكشف الملفات الخاصة عبر fileId';
+    diffs.push(msg);
+    criticalSecurityFailures.push(msg);
+  }
+  if (!remotePerms.includes('create("users")')) {
+    diffs.push('صلاحيات الباكت تفتقد create("users") المطلوبة لرفع الوسائط من الحسابات المصادق عليها');
+  }
+  const broadWritePerms = remotePerms.filter(p => p.startsWith('update(') || p.startsWith('delete('));
+  if (broadWritePerms.length > 0) {
+    diffs.push(`صلاحيات تعديل/حذف واسعة على مستوى الباكت يجب إزالتها: ${broadWritePerms.join(', ')}`);
   }
 
   return {
     exists: true,
     diffs,
+    criticalSecurityFailures,
     expectedPermissionsNote: desiredPerms.join(', ')
   };
 }
@@ -613,15 +662,18 @@ export function compareStorageBucket(spec = STORAGE_SPEC, remoteBucket, flags = 
  * مقارنة شاملة تنتج مصنفاً دقيقاً: matched / missing / conflicts / extra
  */
 export function runDeepDiff({ schema = SCHEMA_DEFINITIONS, remoteTables = new Map(), remoteColumns = new Map(), remoteIndexes = new Map(), remoteBucket = null, flags = DECISION_FLAGS }) {
+  const storageAudit = compareStorageBucket(STORAGE_SPEC, remoteBucket, flags);
   const report = {
     tables: [],
     extraTables: [],
-    storage: compareStorageBucket(STORAGE_SPEC, remoteBucket, flags),
+    storage: storageAudit,
     summary: {
       totalSchemaTables: schema.length,
       matchedTables: 0,
       missingTables: 0,
       conflictItems: 0,
+      storageConflicts: storageAudit.diffs.length,
+      criticalSecurityFailures: storageAudit.criticalSecurityFailures.length,
       missingColumns: 0,
       missingIndexes: 0,
       extraTables: 0,
@@ -809,34 +861,40 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
   }
 
   console.log('='.repeat(84));
-  console.log('  SocialX - Appwrite TablesDB Schema Setup, Storage Auditor & Deep Verifier (v4)');
+  console.log('  SocialX V5 - Appwrite TablesDB Schema Setup, Storage Auditor & Deep Verifier');
   console.log('='.repeat(84));
   console.log(`- Project ID:     ${cli.projectId}`);
   console.log(`- Database ID:    ${cli.databaseId}`);
   console.log(`- Database Name:  ${cli.databaseName}`);
   console.log(`- Storage Bucket: ${cli.storageBucketId}`);
-  console.log(`- Execution Mode: ${cli.isApplyMode ? '🚀 APPLY (التطبيق الصارم)' : '🔍 DRY-RUN (فحص فقط - بدون أي تعديل)'}`);
+  console.log(`- Execution Mode: ${cli.isApplyMode ? '🚀 APPLY (التطبيق الصارم)' : '🔍 DRY-RUN (فحص فقط - بدون أي تعديل نهائياً)'}`);
   console.log('='.repeat(84));
 
+  const runtimeSchema = buildSchemaDefinitions(cli.decisionFlags);
+
   // أولاً: التحقق المحلي الصارم من المخطط والاتساق الأمني
-  const selfCheck = validateSchemaDefinitions(SCHEMA_DEFINITIONS, DECISION_FLAGS);
+  const selfCheck = validateSchemaDefinitions(runtimeSchema, cli.decisionFlags);
   if (!selfCheck.valid) {
     console.error('\n❌ فشل التحقق الذاتي من سلامة المخطط المحلي:');
     selfCheck.errors.forEach(e => console.error(`   - ${e}`));
     process.exit(1);
   }
-  console.log('✅ التحقق الذاتي المحلي من المخطط والصلاحيات (16 جدولاً): سليم 100%.\n');
+  console.log('✅ التحقق الذاتي المحلي من المخطط والصلاحيات (16 جدولاً + سياسة Storage V5): سليم 100%.\n');
 
   if (!cli.apiKey) {
-    console.log('ℹ️ لم يتم تمرير APPWRITE_API_KEY: يعمل Dry-Run في وضع المعاينة المحلية (UNVERIFIED REMOTELY).');
-    console.log('   جميع الجداول الـ 16 تُعرض كخطة مطلوبة فقط ولن يُعتبر أي عنصر "متطابقاً عن بُعد".\n');
-    for (const table of SCHEMA_DEFINITIONS) {
+    console.log('ℹ️ حالة الفحص عن بُعد: [UNVERIFIED] لم يتم تمرير APPWRITE_API_KEY.');
+    console.log('   وضع Dry-Run المحلي يعرض المواصفات المطلوبة فقط ولا يفترض مطابقة أي جدول أو باكت في السحابة.\n');
+    for (const table of runtimeSchema) {
       console.log(`🔹 [${table.tableId}] (${table.name}) | rowSecurity=${table.rowSecurity}`);
-      console.log(`   Table Permissions: ${table.permissions.length ? table.permissions.join(', ') : 'None (مغلق)'}`);
+      console.log(`   Table Permissions: ${table.permissions.length ? table.permissions.join(', ') : 'None (مغلق كلياً)'}`);
       console.log(`   Columns (${table.columns.length}): ${table.columns.map(c => `${c.key}:${c.type}${c.array ? '[]' : ''}`).join(', ')}`);
       console.log(`   Indexes (${table.indexes.length}): ${table.indexes.map(i => `${i.key}(${i.type})`).join(', ')}`);
     }
-    console.log('\n🔒 اكتمل DRY-RUN المحلي (Unverified against remote). لم يتم الاتصال أو التعديل على Appwrite.');
+    const bucketSpec = getStorageBucketPermissions(cli.decisionFlags);
+    console.log(`\n🪣 مواصفات باكت التخزين [${cli.storageBucketId}] (UNVERIFIED عن بُعد):`);
+    console.log(`   fileSecurity=${bucketSpec.fileSecurity} | bucketPermissions=${bucketSpec.bucketPermissions.join(', ')}`);
+    console.log(`   allowedExtensions=${STORAGE_SPEC.allowedFileExtensions.join(', ')} | maxBytes=${STORAGE_SPEC.maximumFileSize}`);
+    console.log('\n🔒 اكتمل DRY-RUN المحلي بنجاح (Unverified remotely | 0 تغييرات منفذة).');
     return;
   }
 
@@ -877,34 +935,39 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
   }
 
   const diffReport = runDeepDiff({
-    schema: SCHEMA_DEFINITIONS,
+    schema: runtimeSchema,
     remoteTables,
     remoteColumns,
     remoteIndexes,
     remoteBucket,
-    flags: DECISION_FLAGS
+    flags: cli.decisionFlags
   });
 
-  // طباعة التقرير التفصيلي
+  // طباعة التقرير التفصيلي المصنّف (Matched / Missing / Conflicts & Security / Extra)
   for (const t of diffReport.tables) {
-    console.log(`\n🔹 الجدول: ${t.tableId} | الحالة: ${t.status.toUpperCase()}`);
-    t.tableDiffs.forEach(d => console.log(`   ⚠️ ${d}`));
-    if (t.columns.missing.length) console.log(`   ➕ أعمدة ناقصة: ${t.columns.missing.join(', ')}`);
+    console.log(`\n🔹 الجدول: ${t.tableId} | التصنيف: ${t.status.toUpperCase()}`);
+    if (t.columns.matched.length) console.log(`   ✅ أعمدة متطابقة (Verified Matched): ${t.columns.matched.join(', ')}`);
+    if (t.columns.missing.length) console.log(`   ➕ أعمدة ناقصة (Missing): ${t.columns.missing.join(', ')}`);
+    t.tableDiffs.forEach(d => console.log(`   ⚠️ تعارض جدول (Conflict): ${d}`));
     t.columns.conflicts.forEach(c => console.log(`   ⚠️ تعارض عمود [${c.key}]: ${c.diffs.join(' | ')}`));
-    if (t.columns.extra.length) console.log(`   ℹ️ أعمدة إضافية غير مدارة في المخطط (لن تُحذف): ${t.columns.extra.join(', ')}`);
-    if (t.indexes.missing.length) console.log(`   ⚡ فهارس ناقصة: ${t.indexes.missing.join(', ')}`);
+    if (t.columns.extra.length) console.log(`   ℹ️ أعمدة إضافية (Extra غير محذوفة): ${t.columns.extra.join(', ')}`);
+    if (t.indexes.matched.length) console.log(`   ✅ فهارس متطابقة (Verified Matched): ${t.indexes.matched.join(', ')}`);
+    if (t.indexes.missing.length) console.log(`   ⚡ فهارس ناقصة (Missing): ${t.indexes.missing.join(', ')}`);
     t.indexes.conflicts.forEach(i => console.log(`   ⚠️ تعارض فهرس [${i.key}]: ${i.diffs.join(' | ')}`));
-    if (t.indexes.extra.length) console.log(`   ℹ️ فهارس إضافية غير مدارة في المخطط (لن تُحذف): ${t.indexes.extra.join(', ')}`);
+    if (t.indexes.extra.length) console.log(`   ℹ️ فهارس إضافية (Extra غير محذوفة): ${t.indexes.extra.join(', ')}`);
   }
 
   if (diffReport.extraTables.length > 0) {
     console.log(`\nℹ️ جداول إضافية موجودة في Appwrite وليست ضمن SocialX (لن يتم مساسها): ${diffReport.extraTables.map(e => e.tableId).join(', ')}`);
   }
 
-  console.log(`\n🪣 باكت التخزين [${cli.storageBucketId}]: ${diffReport.storage.exists ? 'موجود' : 'غير موجود'}`);
-  diffReport.storage.diffs.forEach(d => console.log(`   ⚠️ ${d}`));
+  console.log(`\n🪣 باكت التخزين [${cli.storageBucketId}]: ${diffReport.storage.exists ? 'موجود' : 'مفقود (Missing)'}`);
+  if (diffReport.storage.criticalSecurityFailures.length > 0) {
+    diffReport.storage.criticalSecurityFailures.forEach(f => console.log(`   🚨 فشل أمني حرج: ${f}`));
+  }
+  diffReport.storage.diffs.forEach(d => console.log(`   ⚠️ تعارض باكت: ${d}`));
 
-  console.log('\n📊 الملخص الرقمي الدقيق:');
+  console.log('\n📊 الملخص الرقمي الدقيق (Verified Remotely):');
   console.log(JSON.stringify(diffReport.summary, null, 2));
 
   if (cli.isDryRunMode) {
@@ -915,9 +978,9 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
   // ==========================================
   // وضع --apply الصارم (Fail-Fast + سجل الحالة)
   // ==========================================
-  if (diffReport.summary.conflictItems > 0) {
-    console.error(`\n❌ تم إيقاف التطبيق: يوجد ${diffReport.summary.conflictItems} تعارض في الخصائص الموجودة.`);
-    console.error('يرجى حل التعارضات يدوياً قبل إعادة تشغيل --apply لضمان عدم تلف البيانات.');
+  if (diffReport.summary.conflictItems > 0 || diffReport.summary.criticalSecurityFailures > 0 || (diffReport.storage.exists && diffReport.storage.diffs.length > 0)) {
+    console.error(`\n❌ تم إيقاف التطبيق: يوجد ${diffReport.summary.conflictItems} تعارض مخطط و ${diffReport.summary.storageConflicts} تعارض تخزين (${diffReport.summary.criticalSecurityFailures} حرجة).`);
+    console.error('يرجى حل التعارضات يدوياً قبل إعادة تشغيل --apply لضمان عدم تلف البيانات أو كشف الصلاحيات.');
     process.exit(1);
   }
 
@@ -927,7 +990,7 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
   });
 
   console.log('\n🚀 بدء التطبيق الفعلي مع تدوين سجل الحالة القابل للاستئناف...');
-  for (const table of SCHEMA_DEFINITIONS) {
+  for (const table of runtimeSchema) {
     if (!remoteTables.has(table.tableId)) {
       try {
         await tablesDB.createTable({
@@ -1034,6 +1097,32 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
     }
   }
 
+  // إنشاء باكت التخزين socialx_media إذا كان مفقوداً (بدون صلاحية قراءة عامة على مستوى الباكت)
+  if (!remoteBucket) {
+    try {
+      const bucketSpecPerms = getStorageBucketPermissions(cli.decisionFlags);
+      remoteBucket = await storage.createBucket({
+        bucketId: cli.storageBucketId,
+        name: STORAGE_SPEC.name,
+        permissions: bucketSpecPerms.bucketPermissions,
+        fileSecurity: STORAGE_SPEC.fileSecurity,
+        enabled: STORAGE_SPEC.enabled,
+        maximumFileSize: STORAGE_SPEC.maximumFileSize,
+        allowedFileExtensions: [...STORAGE_SPEC.allowedFileExtensions],
+        compression: STORAGE_SPEC.compression,
+        encryption: STORAGE_SPEC.encryption,
+        antivirus: STORAGE_SPEC.antivirus,
+        transformations: STORAGE_SPEC.transformations
+      });
+      ledger.recordSuccess('createBucket', cli.storageBucketId);
+    } catch (err) {
+      ledger.recordFailure('createBucket', cli.storageBucketId, err.message);
+      console.error(`\n❌ فشل إنشاء باكت التخزين [${cli.storageBucketId}]: ${err.message}`);
+      console.error(`تم حفظ سجل التقدم القابل للاستئناف في: ${cli.ledgerPath}`);
+      process.exit(1);
+    }
+  }
+
   // التحقق البعدي الكامل (Post-Creation Deep Verification)
   console.log('\n🔎 التحقق البعدي الكامل من المخطط في Appwrite...');
   const finalTables = await fetchAllTables(tablesDB, cli.databaseId);
@@ -1043,20 +1132,28 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
     finalCols.set(tid, await fetchAllColumns(tablesDB, cli.databaseId, tid));
     finalIdxs.set(tid, await fetchAllIndexes(tablesDB, cli.databaseId, tid));
   }
+  const finalBucket = await storage.getBucket({ bucketId: cli.storageBucketId });
   const postReport = runDeepDiff({
-    schema: SCHEMA_DEFINITIONS,
+    schema: runtimeSchema,
     remoteTables: finalTables,
     remoteColumns: finalCols,
     remoteIndexes: finalIdxs,
-    remoteBucket,
-    flags: DECISION_FLAGS
+    remoteBucket: finalBucket,
+    flags: cli.decisionFlags
   });
-  if (postReport.summary.missingTables > 0 || postReport.summary.missingColumns > 0 || postReport.summary.missingIndexes > 0 || postReport.summary.conflictItems > 0) {
+  if (
+    postReport.summary.missingTables > 0 ||
+    postReport.summary.missingColumns > 0 ||
+    postReport.summary.missingIndexes > 0 ||
+    postReport.summary.conflictItems > 0 ||
+    postReport.summary.storageConflicts > 0 ||
+    postReport.summary.criticalSecurityFailures > 0
+  ) {
     console.error('\n❌ فشل التحقق البعدي: توجد عناصر ناقصة أو متعارضة بعد التطبيق:');
     console.error(JSON.stringify(postReport.summary, null, 2));
     process.exit(1);
   }
-  console.log('✅ اكتمل التطبيق والتحقق البعدي بنجاح 100% لجميع الجداول الـ 16.');
+  console.log('✅ اكتمل التطبيق والتحقق البعدي بنجاح 100% لجميع الجداول الـ 16 وباكت التخزين.');
 }
 
 const isExecutedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

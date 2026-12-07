@@ -587,6 +587,34 @@
   /* ---------- المساعدة ---------- */
   function renderAbout() {
     title.textContent = 'المساعدة وحول SocialX';
+    const awBox = mk('div');
+    awBox.style.cssText = 'margin-top:14px;padding-top:12px;border-top:1px solid #352745';
+    const awTitle = mk('h3', '', 'تكامل Appwrite Cloud');
+    const awInfo = mk(
+      'p',
+      'hint',
+      window.SocialXAppwrite && window.SocialXAppwrite.initialized
+        ? '✅ Appwrite Browser SDK مهيّأ (Shadow Mode) | المصادقة والبيانات الحالية عبر Supabase.'
+        : '⚠️ Appwrite Browser SDK غير مهيّأ حالياً.'
+    );
+    const awOut = mk('p', 'hint', '');
+    const awBtn = mk('button', 'btn', 'اختبار اتصال Appwrite');
+    awBtn.onclick = async () => {
+      if (!window.SocialXAppwrite || typeof window.SocialXAppwrite.testConnection !== 'function') {
+        awOut.textContent = '❌ وحدة shadow-init غير محملة بعد.';
+        return;
+      }
+      awBtn.disabled = true;
+      awOut.textContent = 'جاري فحص الاتصال بـ Appwrite Cloud...';
+      try {
+        const res = await window.SocialXAppwrite.testConnection();
+        awOut.textContent = res.message;
+      } finally {
+        awBtn.disabled = false;
+      }
+    };
+    awBox.append(awTitle, awInfo, awBtn, awOut);
+
     body.replaceChildren(
       mk('h3', '', '✦ SocialX'),
       mk('p', 'hint', 'نسخة تجريبية (Beta). تواصل، متابعة، تعارف 18+ ودردشة.'),
@@ -596,7 +624,8 @@
       mk('p', 'hint', '• ما تشارك كلمة السر مع حد، SocialX عمرو غيطلبها منك.'),
       mk('h3', '', 'جاي قريبا'),
       mk('p', 'hint', 'حساب خاص · طلبات المتابعة · حالة النشاط · أصدقاء مقربين · كتم · تحقق بخطوتين · حذف الحساب · الوضع الفاتح · لغات · إشعارات خارج التطبيق · سياسة الخصوصية وشروط الاستخدام.'),
-      mk('p', 'hint', 'النسخة: Beta 1.0')
+      mk('p', 'hint', 'النسخة: Beta 1.0'),
+      awBox
     );
   }
 
