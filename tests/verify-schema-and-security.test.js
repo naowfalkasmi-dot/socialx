@@ -7,6 +7,7 @@ import {
   STORAGE_SPEC,
   TABLES
 } from '../appwrite/config.js';
+import { getStorageBucketPermissions } from '../appwrite/permissions.js';
 import {
   DEFAULT_DECISION_FLAGS,
   getServerAppwriteConfig,
@@ -52,4 +53,12 @@ test('browser-facing files do not contain Appwrite server credentials or SDK imp
     const text = source(file);
     assert.doesNotMatch(text, /APPWRITE_API_KEY|x-appwrite-key|node-appwrite|\.setKey\s*\(/i, file);
   }
+});
+
+
+test('storage bucket does not grant blanket read access when file security is enabled', () => {
+  const policy = getStorageBucketPermissions();
+  assert.equal(policy.fileSecurity, true);
+  assert.ok(policy.bucketPermissions.some(permission => permission.startsWith('create(')));
+  assert.equal(policy.bucketPermissions.some(permission => permission.startsWith('read(')), false);
 });
