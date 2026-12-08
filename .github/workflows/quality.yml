@@ -1,0 +1,31 @@
+name: SocialX quality checks
+
+on:
+  push:
+    branches:
+      - appwrite-shadow-review-2026-12-07
+  pull_request:
+    branches:
+      - main
+      - appwrite-shadow-review-2026-12-07
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm install
+      - name: Run repository checks
+        run: npm run check
+      - name: Run tests
+        run: npm test
