@@ -128,7 +128,6 @@ export async function handle(context, customDeps = null) {
     }
 
     if (action === 'discover') {
-      const myProfile = await requireMatchEligibility(tablesDB, databaseId, auth.userId);
       const requestedAgeMin = body.ageMin !== undefined ? Number(body.ageMin) : 18;
       const requestedAgeMax = body.ageMax !== undefined ? Number(body.ageMax) : 100;
       if (!Number.isInteger(requestedAgeMin) || !Number.isInteger(requestedAgeMax)) {
@@ -139,6 +138,7 @@ export async function handle(context, customDeps = null) {
       if (ageMin > ageMax) {
         return jsonResponse(res, 400, { ok: false, error: 'الحد الأدنى للعمر لا يمكن أن يتجاوز الحد الأقصى' });
       }
+      const myProfile = await requireMatchEligibility(tablesDB, databaseId, auth.userId);
       const sameCity = Boolean(body.sameCity);
       const needPhoto = Boolean(body.needPhoto);
 
