@@ -8,7 +8,7 @@
  *   وترفض أي عملية لا تملك جلسة مصادق عليها أو تحاول انتحال هوية مستخدم آخر.
  */
 
-import { Client, TablesDB, Storage, Users, Account, Query, ID } from 'node-appwrite';
+import { Client, TablesDB, Storage, Users, Teams, Account, Query, ID } from 'node-appwrite';
 import { APPWRITE_PUBLIC_CONFIG, TABLES } from '../config.js';
 
 export function createServerServices(options = {}) {
@@ -35,7 +35,8 @@ export function createServerServices(options = {}) {
     adminClient,
     tablesDB: new TablesDB(adminClient),
     storage: new Storage(adminClient),
-    users: new Users(adminClient)
+    users: new Users(adminClient),
+    teams: new Teams(adminClient)
   };
 }
 
