@@ -1,8 +1,8 @@
 /**
- * Appwrite Function: sx_submit_report
- * إرسال بلاغات الأمان والسلامة مع عزل السجلات تماماً عن المستخدمين والخصوم
+ * Appwrite Function: sx_submit_report (V5)
+ * إرسال بلاغات الأمان والسلامة مع عزل تام عن المستخدمين والخصوم وحصر المراجعة بالمشرفين المعتمدين
  */
-import { DECISION_FLAGS, TABLES } from '../../config.js';
+import { DEFAULT_DECISION_FLAGS, TABLES } from '../../server-config.js';
 import { generateRowPermissions } from '../../permissions.js';
 import {
   createServerServices,
@@ -14,23 +14,55 @@ import {
   ID
 } from '../../sdk/server.js';
 
+async function isAuthorizedModerator(auth, deps, decisionFlags) {
+  if (deps.isModerator === true) return true;
+  const userLabels = Array.isArray(auth.user?.labels) ? auth.user.labels : [];
+  if (userLabels.includes('admin') || userLabels.includes('moderator')) {
+    return true;
+  }
+
+  if (decisionFlags?.MATCH_REPORTS_ACCESS === 'admins_team' && decisionFlags?.ADMINS_TEAM_ID && deps.teams) {
+    try {
+      const memberships = await deps.teams.listMemberships({
+        teamId: decisionFlags.ADMINS_TEAM_ID,
+        queries: [Query.equal('userId', auth.userId), Query.limit(1)]
+      });
+      const member = (memberships.memberships || [])[0];
+      if (member && member.confirm !== false) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
     const deps = customDeps || createServerServices();
     const { tablesDB, databaseId } = deps;
+    const decisionFlags = deps.decisionFlags || DEFAULT_DECISION_FLAGS;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
     rejectSpoofedIdentity(body, auth.userId, ['reporter']);
 
     const action = String(body.action || 'create').trim();
 
+    if (action === 'update' || action === 'delete' || action === 'list' || action === 'get') {
+      return jsonResponse(res, 403, {
+        ok: false,
+        error: 'ممنوع: سجلات البلاغات محمية ولا يمكن للمستخدمين قراءتها أو تعديلها أو حذفها'
+      });
+    }
+
     if (action === 'create') {
       const reportedUserId = String(body.reported || '').trim();
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
 
-      if (!reportedUserId) {
-        return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المبلّغ عنه مطلوب' });
+      if (!reportedUserId || reportedUserId.length > 36) {
+        return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المبلّغ عنه غير صالح' });
       }
       if (reportedUserId === auth.userId) {
         return jsonResponse(res, 400, { ok: false, error: 'لا يمكنك التبليغ عن نفسك' });
@@ -51,16 +83,15 @@ export async function handle(context, customDeps = null) {
         tableId: TABLES.MATCH_REPORTS,
         rowId: ID.unique(),
         data: rowData,
-        permissions: generateRowPermissions(TABLES.MATCH_REPORTS, rowData, deps.decisionFlags || DECISION_FLAGS)
+        permissions: generateRowPermissions(TABLES.MATCH_REPORTS, rowData, decisionFlags)
       });
 
       return jsonResponse(res, 201, { ok: true, reportId: created.$id, created_at: created.created_at });
     }
 
     if (action === 'listForModeration') {
-      const userLabels = Array.isArray(auth.user?.labels) ? auth.user.labels : [];
-      const isModerator = userLabels.includes('admin') || userLabels.includes('moderator') || deps.isModerator === true;
-      if (!isModerator) {
+      const allowed = await isAuthorizedModerator(auth, deps, decisionFlags);
+      if (!allowed) {
         return jsonResponse(res, 403, { ok: false, error: 'ممنوع: مراجعة التبليغات مخصصة للمشرفين المعتمدين فقط' });
       }
       const list = await tablesDB.listRows({
