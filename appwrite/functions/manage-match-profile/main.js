@@ -53,7 +53,10 @@ export async function handle(context, customDeps = null) {
       const city = typeof body.city === 'string' ? body.city.trim() : '';
       const bio = typeof body.bio === 'string' ? body.bio.trim() : '';
       const photoUrl = typeof body.photo_url === 'string' ? body.photo_url.trim() : '';
-      const visible = body.visible === undefined ? true : Boolean(body.visible);
+      const visible = body.visible === undefined ? true : body.visible;
+      if (typeof visible !== 'boolean') {
+        return jsonResponse(res, 400, { ok: false, error: 'قيمة الظهور visible يجب أن تكون true أو false منطقية' });
+      }
       const interests = sanitizeInterests(body.interests);
 
       if (displayName.length < 2 || displayName.length > 40) {
@@ -126,8 +129,16 @@ export async function handle(context, customDeps = null) {
 
     if (action === 'discover') {
       const myProfile = await requireMatchEligibility(tablesDB, databaseId, auth.userId);
-      const ageMin = body.ageMin !== undefined ? Math.max(18, Number(body.ageMin)) : 18;
-      const ageMax = body.ageMax !== undefined ? Math.min(100, Number(body.ageMax)) : 100;
+      const requestedAgeMin = body.ageMin !== undefined ? Number(body.ageMin) : 18;
+      const requestedAgeMax = body.ageMax !== undefined ? Number(body.ageMax) : 100;
+      if (!Number.isInteger(requestedAgeMin) || !Number.isInteger(requestedAgeMax)) {
+        return jsonResponse(res, 400, { ok: false, error: 'حدود العمر يجب أن تكون أعداداً صحيحة' });
+      }
+      const ageMin = Math.max(18, Math.min(100, requestedAgeMin));
+      const ageMax = Math.max(18, Math.min(100, requestedAgeMax));
+      if (ageMin > ageMax) {
+        return jsonResponse(res, 400, { ok: false, error: 'الحد الأدنى للعمر لا يمكن أن يتجاوز الحد الأقصى' });
+      }
       const sameCity = Boolean(body.sameCity);
       const needPhoto = Boolean(body.needPhoto);
 
