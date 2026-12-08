@@ -40,3 +40,15 @@ test('report function keeps moderation behind trusted admin authorization', () =
   assert.match(report, /action === 'update'.*action === 'delete'/s);
   assert.match(sdk, /teams:\s*new Teams\(adminClient\)/);
 });
+
+
+test('notification creation requires a verified source event owned by the caller', () => {
+  const source = read('../appwrite/functions/create-notification/main.js');
+  assert.match(source, /async function verifyNotificationEvent/);
+  assert.match(source, /Query\.equal\('user_id', actorId\)/);
+  assert.match(source, /Query\.equal\('follower_id', actorId\)/);
+  assert.match(source, /Query\.equal\('from_user', actorId\)/);
+  assert.match(source, /comment\.user_id !== actorId/);
+  assert.match(source, /if \(!event\)/);
+  assert.doesNotMatch(source, /const targetUserId = String\(body\.user_id/);
+});
