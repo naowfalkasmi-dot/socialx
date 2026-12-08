@@ -1,6 +1,6 @@
 /**
  * Appwrite Function: sx_create_notification
- * إدارة الإشعارات: الإنشاء الموثوق وتحديث حالة القراءة (read فقط) والحذف للمالك
+ * إنشاء إشعار فقط بعد إثبات الحدث الأصلي من قاعدة البيانات، مع تحديث القراءة والحذف للمالك.
  */
 import { TABLES } from '../../config.js';
 import { generateRowPermissions } from '../../permissions.js';
@@ -14,7 +14,82 @@ import {
   ID
 } from '../../sdk/server.js';
 
-const ALLOWED_NOTIFICATION_TYPES = new Set(['like', 'comment', 'follow', 'match']);
+async function verifyNotificationEvent(tablesDB, databaseId, actorId, body) {
+  const type = String(body.type || '').trim();
+
+  if (type === 'like') {
+    const postId = String(body.post_id || '').trim();
+    if (!postId) return null;
+    const [post, likes] = await Promise.all([
+      tablesDB.getRow({ databaseId, tableId: TABLES.POSTS, rowId: postId }),
+      tablesDB.listRows({
+        databaseId,
+        tableId: TABLES.POST_LIKES,
+        queries: [Query.equal('post_id', postId), Query.equal('user_id', actorId), Query.limit(1)]
+      })
+    ]);
+    if (!post || post.user_id === actorId || (likes.rows || []).length === 0) return null;
+    return { recipientId: post.user_id, type, bodyText: post.content ? post.content.slice(0, 100) : 'أعجب بمنشورك' };
+  }
+
+  if (type === 'comment') {
+    const commentId = String(body.comment_id || '').trim();
+    if (!commentId) return null;
+    const comment = await tablesDB.getRow({ databaseId, tableId: TABLES.POST_COMMENTS, rowId: commentId });
+    if (!comment || comment.user_id !== actorId) return null;
+    const post = await tablesDB.getRow({ databaseId, tableId: TABLES.POSTS, rowId: comment.post_id });
+    if (!post) return null;
+    let recipientId = post.user_id;
+    if (comment.parent_comment_id) {
+      const parent = await tablesDB.getRow({
+        databaseId,
+        tableId: TABLES.POST_COMMENTS,
+        rowId: comment.parent_comment_id
+      });
+      if (!parent || parent.post_id !== comment.post_id) return null;
+      recipientId = parent.user_id;
+    }
+    if (!recipientId || recipientId === actorId) return null;
+    return { recipientId, type, bodyText: String(comment.body || '').slice(0, 120) };
+  }
+
+  if (type === 'follow') {
+    const followingId = String(body.following_id || '').trim();
+    if (!followingId || followingId === actorId) return null;
+    const follows = await tablesDB.listRows({
+      databaseId,
+      tableId: TABLES.FOLLOWS,
+      queries: [
+        Query.equal('follower_id', actorId),
+        Query.equal('following_id', followingId),
+        Query.limit(1)
+      ]
+    });
+    if ((follows.rows || []).length === 0) return null;
+    return { recipientId: followingId, type, bodyText: 'بدأ بمتابعتك' };
+  }
+
+  if (type === 'match') {
+    const peerId = String(body.peer_id || '').trim();
+    if (!peerId || peerId === actorId) return null;
+    const [outgoing, incoming] = await Promise.all([
+      tablesDB.listRows({
+        databaseId,
+        tableId: TABLES.MATCH_LIKES,
+        queries: [Query.equal('from_user', actorId), Query.equal('to_user', peerId), Query.limit(1)]
+      }),
+      tablesDB.listRows({
+        databaseId,
+        tableId: TABLES.MATCH_LIKES,
+        queries: [Query.equal('from_user', peerId), Query.equal('to_user', actorId), Query.limit(1)]
+      })
+    ]);
+    if ((outgoing.rows || []).length === 0 || (incoming.rows || []).length === 0) return null;
+    return { recipientId: peerId, type, bodyText: 'لديك تطابق جديد في SocialX Match' };
+  }
+
+  return null;
+}
 
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
@@ -26,25 +101,21 @@ export async function handle(context, customDeps = null) {
     const action = String(body.action || 'create').trim();
 
     if (action === 'create') {
-      // منع تزوير actor_id نهائياً: يجب أن يكون المتصل هو الفاعل الحقيقي
+      // actor_id لا يأتي من العميل؛ يتم اشتقاقه من جلسة Appwrite الموثقة.
       rejectSpoofedIdentity(body, auth.userId, ['actor_id']);
-      const targetUserId = String(body.user_id || '').trim();
-      const type = String(body.type || '').trim();
-      const notifBody = typeof body.body === 'string' ? body.body.trim().slice(0, 300) : '';
-
-      if (!targetUserId) return jsonResponse(res, 400, { ok: false, error: 'معرف المستلم user_id مطلوب' });
-      if (targetUserId === auth.userId) {
-        return jsonResponse(res, 400, { ok: false, error: 'لا يتم إنشاء إشعار لنفس المستخدم' });
-      }
-      if (!ALLOWED_NOTIFICATION_TYPES.has(type)) {
-        return jsonResponse(res, 400, { ok: false, error: 'نوع الإشعار غير مدعوم' });
+      const event = await verifyNotificationEvent(tablesDB, databaseId, auth.userId, body);
+      if (!event) {
+        return jsonResponse(res, 403, {
+          ok: false,
+          error: 'لا يمكن إنشاء الإشعار دون إثبات الحدث الأصلي وملكية الفاعل له'
+        });
       }
 
       const rowData = {
-        user_id: targetUserId,
+        user_id: event.recipientId,
         actor_id: auth.userId,
-        type,
-        body: notifBody,
+        type: event.type,
+        body: event.bodyText,
         read: false,
         created_at: new Date().toISOString()
       };
@@ -69,7 +140,6 @@ export async function handle(context, customDeps = null) {
         return jsonResponse(res, 403, { ok: false, error: 'غير مسموح لك بتحديث إشعار مستخدم آخر' });
       }
 
-      // تقييد التحديث على حقل read فقط لحماية actor_id/type/body/user_id من أي عبث
       const updated = await tablesDB.updateRow({
         databaseId,
         tableId: TABLES.NOTIFICATIONS,
