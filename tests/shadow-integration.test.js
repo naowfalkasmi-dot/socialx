@@ -30,3 +30,13 @@ test('browser adapter exports a factory and does not require a server API key', 
   assert.ok(TABLES.PROFILES);
   assert.ok(FUNCTIONS.MANAGE_PROFILE);
 });
+
+test('report function keeps moderation behind trusted admin authorization', () => {
+  const report = read('../appwrite/functions/submit-report/main.js');
+  const sdk = read('../appwrite/sdk/server.js');
+  assert.match(report, /listForModeration/);
+  assert.match(report, /isAuthorizedModerator/);
+  assert.match(report, /listMemberships/);
+  assert.match(report, /action === 'update'.*action === 'delete'/s);
+  assert.match(sdk, /teams:\s*new Teams\(adminClient\)/);
+});
