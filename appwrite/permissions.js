@@ -303,9 +303,9 @@ export function getStorageBucketPermissions(flags = DECISION_FLAGS) {
   // والرفع مسموح فقط للمستخدمين المسجلين (أو عبر Function) مع تحديد صلاحيات الملف للمالك
   return {
     fileSecurity: true,
+    // لا تمنح قراءة عامة على مستوى الباكت؛ كل ملف يحدد قراءته عبر generateFilePermissions.
     bucketPermissions: [
-      Permission.create(Role.users()),
-      Permission.read(socialReadRole) // تنبيه: إذا كانت هناك ملفات خاصة تماماً في الباكت يجب جعل bucket read فارغاً [] وتعيين read على كل ملف
+      Permission.create(Role.users())
     ],
     recommendedStrictBucketPermissions: [
       Permission.create(Role.users()) // Table/Bucket Read فارغ [] وجميع الملفات تعتمد File Security فردياً
