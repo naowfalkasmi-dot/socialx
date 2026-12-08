@@ -52,3 +52,27 @@ test('notification creation requires a verified source event owned by the caller
   assert.match(source, /if \(!event\)/);
   assert.doesNotMatch(source, /const targetUserId = String\(body\.user_id/);
 });
+
+
+test('match profile rejects non-boolean visibility and invalid discovery age bounds', async () => {
+  const { handle } = await import('../appwrite/functions/manage-match-profile/main.js');
+  const deps = {
+    databaseId: 'test-db',
+    storageBucketId: 'test-bucket',
+    tablesDB: { listRows: async () => { throw new Error('Database should not be queried for invalid input'); } },
+    storage: {},
+    users: { get: async ({ userId }) => ({ $id: userId, status: true }) }
+  };
+  const invoke = async (body) => {
+    const res = { json: (data, statusCode) => ({ statusCode, body: data }) };
+    return handle({ req: { headers: { 'x-appwrite-user-id': 'user-1' }, bodyJson: body }, res }, deps);
+  };
+
+  const invalidVisibility = await invoke({ action: 'upsert', display_name: 'Tester', age: 25, visible: 'false' });
+  assert.equal(invalidVisibility.statusCode, 400);
+  assert.match(invalidVisibility.body.error, /visible/);
+
+  const invalidAge = await invoke({ action: 'discover', ageMin: 'NaN', ageMax: 40 });
+  assert.equal(invalidAge.statusCode, 400);
+  assert.match(invalidAge.body.error, /العمر/);
+});
