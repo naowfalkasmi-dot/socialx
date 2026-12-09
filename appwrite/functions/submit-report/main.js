@@ -2,17 +2,18 @@
  * Appwrite Function: sx_submit_report (V5)
  * إرسال بلاغات الأمان والسلامة مع عزل تام عن المستخدمين والخصوم وحصر المراجعة بالمشرفين المعتمدين
  */
-import { DEFAULT_DECISION_FLAGS, TABLES } from '../../server-config.js';
-import { generateRowPermissions } from '../../permissions.js';
+import { DEFAULT_DECISION_FLAGS, TABLES } from './shared/server-config.js';
+import { generateRowPermissions } from './shared/permissions.js';
 import {
   createServerServices,
   authenticateCaller,
   rejectSpoofedIdentity,
   parseJsonBody,
   jsonResponse,
+  resolveErrorStatusCode,
   Query,
   ID
-} from '../../sdk/server.js';
+} from './shared/sdk/server.js';
 
 async function isAuthorizedModerator(auth, deps, decisionFlags) {
   if (deps.isModerator === true) return true;
@@ -105,7 +106,7 @@ export async function handle(context, customDeps = null) {
     return jsonResponse(res, 400, { ok: false, error: `إجراء غير مدعوم: ${action}` });
   } catch (err) {
     if (logError) logError(err.message);
-    return jsonResponse(res, err.statusCode || 500, { ok: false, error: err.message });
+    return jsonResponse(res, resolveErrorStatusCode(err), { ok: false, error: err.message });
   }
 }
 

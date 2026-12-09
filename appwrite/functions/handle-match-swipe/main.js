@@ -1,26 +1,28 @@
 /**
- * Appwrite Function: sx_handle_match_swipe
- * إدارة قرارات التعارف (إعجاب / تخطي / سحب إعجاب) مع التحقق من الأهلية 18+ والحظر واكتشاف التطابق من الخادم
+ * Appwrite Function: sx_handle_match_swipe (V5)
+ * إدارة قرارات التعارف (إعجاب / تخطي / سحب إعجاب) مع التحقق من الأهلية 18+ والحظر وإصدار إشعار التطابق الموثق بدون تكرار
  */
-import { TABLES } from '../../config.js';
-import { generateRowPermissions } from '../../permissions.js';
+import { TABLES, MATCH_RULES } from './shared/server-config.js';
+import { generateRowPermissions } from './shared/permissions.js';
 import {
   createServerServices,
   authenticateCaller,
   rejectSpoofedIdentity,
   parseJsonBody,
   jsonResponse,
+  resolveErrorStatusCode,
   requireMatchEligibility,
   areUsersBlocked,
+  emitVerifiedNotification,
   Query,
   ID
-} from '../../sdk/server.js';
+} from './shared/sdk/server.js';
 
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
     const deps = customDeps || createServerServices();
-    const { tablesDB, databaseId } = deps;
+    const { tablesDB, databaseId, decisionFlags } = deps;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
     rejectSpoofedIdentity(body, auth.userId, ['from_user']);
@@ -28,8 +30,8 @@ export async function handle(context, customDeps = null) {
     const action = String(body.action || '').trim();
     const targetUserId = String(body.to_user || '').trim();
 
-    if (!targetUserId) {
-      return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المستهدف to_user مطلوب' });
+    if (!targetUserId || targetUserId.length > 36) {
+      return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المستهدف to_user غير صالح' });
     }
     if (targetUserId === auth.userId) {
       return jsonResponse(res, 400, { ok: false, error: 'لا يمكن التفاعل مع ملفك الشخصي في التعارف' });
@@ -53,14 +55,21 @@ export async function handle(context, customDeps = null) {
       return jsonResponse(res, 403, { ok: false, error: 'لا يمكن التفاعل مع مستخدم محظور' });
     }
 
-    // التحقق من أن المستهدف لديه ملف تعارف صالح 18+ وظاهر (visible)
+    // التحقق من أن المستهدف لديه ملف تعارف صالح (18-100) وظاهر (visible)
     const targetRes = await tablesDB.listRows({
       databaseId,
       tableId: TABLES.MATCH_PROFILES,
       queries: [Query.equal('user_id', targetUserId), Query.limit(1)]
     });
     const targetProfile = (targetRes.rows || [])[0];
-    if (!targetProfile || !targetProfile.visible || typeof targetProfile.age !== 'number' || targetProfile.age < 18) {
+    if (
+      !targetProfile ||
+      !targetProfile.visible ||
+      typeof targetProfile.age !== 'number' ||
+      !Number.isInteger(targetProfile.age) ||
+      targetProfile.age < MATCH_RULES.minAge ||
+      targetProfile.age > MATCH_RULES.maxAge
+    ) {
       return jsonResponse(res, 404, { ok: false, error: 'ملف التعارف غير متاح حالياً' });
     }
 
@@ -84,7 +93,7 @@ export async function handle(context, customDeps = null) {
         tableId: TABLES.MATCH_PASSES,
         rowId: ID.unique(),
         data: rowData,
-        permissions: generateRowPermissions(TABLES.MATCH_PASSES, rowData)
+        permissions: generateRowPermissions(TABLES.MATCH_PASSES, rowData, decisionFlags)
       });
       return jsonResponse(res, 201, { ok: true, pass: created });
     }
@@ -108,11 +117,11 @@ export async function handle(context, customDeps = null) {
           tableId: TABLES.MATCH_LIKES,
           rowId: ID.unique(),
           data: rowData,
-          permissions: generateRowPermissions(TABLES.MATCH_LIKES, rowData)
+          permissions: generateRowPermissions(TABLES.MATCH_LIKES, rowData, decisionFlags)
         });
       }
 
-      // فحص التطابق المتبادل على الخادم فقط
+      // فحص التطابق المتبادل على الخادم فقط وإصدار إشعار موثق مانع للتكرار عبر event_key
       const reciprocal = await tablesDB.listRows({
         databaseId,
         tableId: TABLES.MATCH_LIKES,
@@ -121,21 +130,14 @@ export async function handle(context, customDeps = null) {
       const matched = (reciprocal.rows || []).length > 0;
 
       if (matched) {
-        const notifData = {
-          user_id: targetUserId,
-          actor_id: auth.userId,
+        const pair = [auth.userId, targetUserId].sort().join(':');
+        await emitVerifiedNotification(tablesDB, databaseId, {
+          recipientId: targetUserId,
+          actorId: auth.userId,
           type: 'match',
-          body: 'لديك تطابق جديد في SocialX Match',
-          read: false,
-          created_at: new Date().toISOString()
-        };
-        await tablesDB.createRow({
-          databaseId,
-          tableId: TABLES.NOTIFICATIONS,
-          rowId: ID.unique(),
-          data: notifData,
-          permissions: generateRowPermissions(TABLES.NOTIFICATIONS, notifData)
-        });
+          bodyText: 'لديك تطابق جديد في SocialX Match',
+          eventKey: `match:${pair}:${targetUserId}`
+        }, decisionFlags);
       }
 
       return jsonResponse(res, 201, { ok: true, like: likeRow, matched });
@@ -144,7 +146,7 @@ export async function handle(context, customDeps = null) {
     return jsonResponse(res, 400, { ok: false, error: `إجراء غير مدعوم: ${action}` });
   } catch (err) {
     if (logError) logError(err.message);
-    return jsonResponse(res, err.statusCode || 500, { ok: false, error: err.message });
+    return jsonResponse(res, resolveErrorStatusCode(err), { ok: false, error: err.message });
   }
 }
 

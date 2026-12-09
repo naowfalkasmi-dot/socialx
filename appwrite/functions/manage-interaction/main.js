@@ -1,56 +1,45 @@
 /**
- * Appwrite Function: sx_manage_interaction
- * إدارة الإعجابات والتعليقات والردود المتداخلة والمتابعات مع توليد الإشعارات بأمان من الخادم
+ * Appwrite Function: sx_manage_interaction (V5)
+ * إدارة الإعجابات والتعليقات والردود المتداخلة والمتابعات مع منع التكرار وإصدار إشعارات موثقة بأمان
  */
-import { TABLES } from '../../config.js';
-import { generateRowPermissions } from '../../permissions.js';
+import { TABLES } from './shared/server-config.js';
+import { generateRowPermissions } from './shared/permissions.js';
 import {
   createServerServices,
   authenticateCaller,
   rejectSpoofedIdentity,
   parseJsonBody,
   jsonResponse,
+  resolveErrorStatusCode,
+  safeGetRow,
+  deleteMatchingRows,
+  areUsersBlocked,
+  emitVerifiedNotification,
   Query,
   ID
-} from '../../sdk/server.js';
-
-async function emitNotification(tablesDB, databaseId, { recipientId, actorId, type, bodyText }) {
-  if (!recipientId || recipientId === actorId) return null;
-  const rowData = {
-    user_id: recipientId,
-    actor_id: actorId,
-    type,
-    body: bodyText ? bodyText.slice(0, 300) : '',
-    read: false,
-    created_at: new Date().toISOString()
-  };
-  return tablesDB.createRow({
-    databaseId,
-    tableId: TABLES.NOTIFICATIONS,
-    rowId: ID.unique(),
-    data: rowData,
-    permissions: generateRowPermissions(TABLES.NOTIFICATIONS, rowData)
-  });
-}
+} from './shared/sdk/server.js';
 
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
     const deps = customDeps || createServerServices();
-    const { tablesDB, databaseId } = deps;
+    const { tablesDB, databaseId, decisionFlags } = deps;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
     rejectSpoofedIdentity(body, auth.userId, ['user_id', 'follower_id', 'actor_id']);
 
     const action = String(body.action || '').trim();
 
-    // 1. الإعجاب بمنشور أو إلغاء الإعجاب
     if (action === 'likePost') {
       const postId = String(body.post_id || '').trim();
-      if (!postId) return jsonResponse(res, 400, { ok: false, error: 'معرف المنشور مطلوب' });
+      if (!postId || postId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف المنشور غير صالح' });
 
-      const post = await tablesDB.getRow({ databaseId, tableId: TABLES.POSTS, rowId: postId });
+      const post = await safeGetRow(tablesDB, databaseId, TABLES.POSTS, postId);
       if (!post) return jsonResponse(res, 404, { ok: false, error: 'المنشور غير موجود' });
+
+      if (await areUsersBlocked(tablesDB, databaseId, auth.userId, post.user_id)) {
+        return jsonResponse(res, 403, { ok: false, error: 'لا يمكن التفاعل مع هذا المنشور لوجود حظر قائم' });
+      }
 
       const existing = await tablesDB.listRows({
         databaseId,
@@ -71,22 +60,23 @@ export async function handle(context, customDeps = null) {
         tableId: TABLES.POST_LIKES,
         rowId: ID.unique(),
         data: rowData,
-        permissions: generateRowPermissions(TABLES.POST_LIKES, rowData)
+        permissions: generateRowPermissions(TABLES.POST_LIKES, rowData, decisionFlags)
       });
 
-      await emitNotification(tablesDB, databaseId, {
+      await emitVerifiedNotification(tablesDB, databaseId, {
         recipientId: post.user_id,
         actorId: auth.userId,
         type: 'like',
-        bodyText: post.content ? post.content.slice(0, 100) : 'أعجب بمنشورك'
-      });
+        bodyText: post.content ? post.content.slice(0, 100) : 'أعجب بمنشورك',
+        eventKey: `like:${postId}:${auth.userId}`
+      }, decisionFlags);
 
       return jsonResponse(res, 201, { ok: true, like: created });
     }
 
     if (action === 'unlikePost') {
       const postId = String(body.post_id || '').trim();
-      if (!postId) return jsonResponse(res, 400, { ok: false, error: 'معرف المنشور مطلوب' });
+      if (!postId || postId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف المنشور غير صالح' });
       const existing = await tablesDB.listRows({
         databaseId,
         tableId: TABLES.POST_LIKES,
@@ -98,25 +88,32 @@ export async function handle(context, customDeps = null) {
       return jsonResponse(res, 200, { ok: true, removed: true });
     }
 
-    // 2. التعليقات والردود المتداخلة
     if (action === 'addComment') {
       const postId = String(body.post_id || '').trim();
       const commentBody = typeof body.body === 'string' ? body.body.trim() : '';
       const parentCommentId = body.parent_comment_id ? String(body.parent_comment_id).trim() : null;
 
-      if (!postId) return jsonResponse(res, 400, { ok: false, error: 'معرف المنشور مطلوب' });
+      if (!postId || postId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف المنشور غير صالح' });
+      if (parentCommentId && parentCommentId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف التعليق الأب غير صالح' });
       if (!commentBody || commentBody.length > 300) {
         return jsonResponse(res, 400, { ok: false, error: 'نص التعليق يجب أن يكون بين 1 و300 حرف' });
       }
 
-      const post = await tablesDB.getRow({ databaseId, tableId: TABLES.POSTS, rowId: postId });
+      const post = await safeGetRow(tablesDB, databaseId, TABLES.POSTS, postId);
       if (!post) return jsonResponse(res, 404, { ok: false, error: 'المنشور غير موجود' });
+
+      if (await areUsersBlocked(tablesDB, databaseId, auth.userId, post.user_id)) {
+        return jsonResponse(res, 403, { ok: false, error: 'لا يمكن التعليق على منشور مستخدم محظور' });
+      }
 
       let parentComment = null;
       if (parentCommentId) {
-        parentComment = await tablesDB.getRow({ databaseId, tableId: TABLES.POST_COMMENTS, rowId: parentCommentId });
+        parentComment = await safeGetRow(tablesDB, databaseId, TABLES.POST_COMMENTS, parentCommentId);
         if (!parentComment || parentComment.post_id !== postId) {
           return jsonResponse(res, 400, { ok: false, error: 'التعليق الأب غير موجود ضمن هذا المنشور' });
+        }
+        if (parentComment.user_id && parentComment.user_id !== auth.userId && await areUsersBlocked(tablesDB, databaseId, auth.userId, parentComment.user_id)) {
+          return jsonResponse(res, 403, { ok: false, error: 'لا يمكن الرد على تعليق مستخدم بينكما حظر' });
         }
       }
 
@@ -134,16 +131,17 @@ export async function handle(context, customDeps = null) {
         tableId: TABLES.POST_COMMENTS,
         rowId: ID.unique(),
         data: rowData,
-        permissions: generateRowPermissions(TABLES.POST_COMMENTS, rowData)
+        permissions: generateRowPermissions(TABLES.POST_COMMENTS, rowData, decisionFlags)
       });
 
       const recipientId = parentComment ? parentComment.user_id : post.user_id;
-      await emitNotification(tablesDB, databaseId, {
+      await emitVerifiedNotification(tablesDB, databaseId, {
         recipientId,
         actorId: auth.userId,
         type: 'comment',
-        bodyText: commentBody.slice(0, 120)
-      });
+        bodyText: commentBody.slice(0, 120),
+        eventKey: `comment:${created.$id}`
+      }, decisionFlags);
 
       return jsonResponse(res, 201, { ok: true, comment: created });
     }
@@ -151,12 +149,12 @@ export async function handle(context, customDeps = null) {
     if (action === 'editComment') {
       const commentId = String(body.comment_id || '').trim();
       const commentBody = typeof body.body === 'string' ? body.body.trim() : '';
-      if (!commentId) return jsonResponse(res, 400, { ok: false, error: 'معرف التعليق مطلوب' });
+      if (!commentId || commentId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف التعليق غير صالح' });
       if (!commentBody || commentBody.length > 300) {
         return jsonResponse(res, 400, { ok: false, error: 'نص التعليق يجب أن يكون بين 1 و300 حرف' });
       }
 
-      const existing = await tablesDB.getRow({ databaseId, tableId: TABLES.POST_COMMENTS, rowId: commentId });
+      const existing = await safeGetRow(tablesDB, databaseId, TABLES.POST_COMMENTS, commentId);
       if (!existing) return jsonResponse(res, 404, { ok: false, error: 'التعليق غير موجود' });
       if (existing.user_id !== auth.userId) {
         return jsonResponse(res, 403, { ok: false, error: 'غير مسموح لك بتعديل تعليق مستخدم آخر' });
@@ -176,24 +174,32 @@ export async function handle(context, customDeps = null) {
 
     if (action === 'deleteComment') {
       const commentId = String(body.comment_id || '').trim();
-      if (!commentId) return jsonResponse(res, 400, { ok: false, error: 'معرف التعليق مطلوب' });
+      if (!commentId || commentId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف التعليق غير صالح' });
 
-      const existing = await tablesDB.getRow({ databaseId, tableId: TABLES.POST_COMMENTS, rowId: commentId });
+      const existing = await safeGetRow(tablesDB, databaseId, TABLES.POST_COMMENTS, commentId);
       if (!existing) return jsonResponse(res, 404, { ok: false, error: 'التعليق غير موجود' });
       if (existing.user_id !== auth.userId) {
         return jsonResponse(res, 403, { ok: false, error: 'غير مسموح لك بحذف تعليق مستخدم آخر' });
       }
 
+      await deleteMatchingRows(tablesDB, databaseId, TABLES.HIDDEN_ITEMS, [
+        Query.equal('target_id', commentId),
+        Query.equal('target_type', 'comment')
+      ]);
+
       await tablesDB.deleteRow({ databaseId, tableId: TABLES.POST_COMMENTS, rowId: commentId });
       return jsonResponse(res, 200, { ok: true, deletedCommentId: commentId });
     }
 
-    // 3. المتابعة وإلغاء المتابعة
     if (action === 'follow') {
       const followingId = String(body.following_id || '').trim();
-      if (!followingId) return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المتابَع مطلوب' });
+      if (!followingId || followingId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المتابَع غير صالح' });
       if (followingId === auth.userId) {
         return jsonResponse(res, 400, { ok: false, error: 'لا يمكنك متابعة نفسك' });
+      }
+
+      if (await areUsersBlocked(tablesDB, databaseId, auth.userId, followingId)) {
+        return jsonResponse(res, 403, { ok: false, error: 'لا يمكن متابعة مستخدم لوجود حظر قائم' });
       }
 
       const existing = await tablesDB.listRows({
@@ -215,22 +221,23 @@ export async function handle(context, customDeps = null) {
         tableId: TABLES.FOLLOWS,
         rowId: ID.unique(),
         data: rowData,
-        permissions: generateRowPermissions(TABLES.FOLLOWS, rowData)
+        permissions: generateRowPermissions(TABLES.FOLLOWS, rowData, decisionFlags)
       });
 
-      await emitNotification(tablesDB, databaseId, {
+      await emitVerifiedNotification(tablesDB, databaseId, {
         recipientId: followingId,
         actorId: auth.userId,
         type: 'follow',
-        bodyText: 'بدأ بمتابعتك'
-      });
+        bodyText: 'بدأ بمتابعتك',
+        eventKey: `follow:${auth.userId}:${followingId}`
+      }, decisionFlags);
 
       return jsonResponse(res, 201, { ok: true, follow: created });
     }
 
     if (action === 'unfollow') {
       const followingId = String(body.following_id || '').trim();
-      if (!followingId) return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المتابَع مطلوب' });
+      if (!followingId || followingId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف المستخدم المتابَع غير صالح' });
 
       const existing = await tablesDB.listRows({
         databaseId,
@@ -247,7 +254,7 @@ export async function handle(context, customDeps = null) {
     return jsonResponse(res, 400, { ok: false, error: `إجراء غير مدعوم: ${action}` });
   } catch (err) {
     if (logError) logError(err.message);
-    return jsonResponse(res, err.statusCode || 500, { ok: false, error: err.message });
+    return jsonResponse(res, resolveErrorStatusCode(err), { ok: false, error: err.message });
   }
 }
 

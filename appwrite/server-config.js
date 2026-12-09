@@ -1,32 +1,29 @@
 /**
- * SocialX - Server-only Appwrite configuration adapter.
- * Never import this module from browser code.
+ * SocialX V5 - Server-Only Configuration & Environment Loader
+ *
+ * ملاحظة أمان:
+ * - يعمل على الخادم فقط (Node.js / Appwrite Functions / setup-appwrite-schema.js).
+ * - ممنوع استيراده أو تقديمه للمتصفح (محجوب في server.js وغير مضمّن في GitHub Pages).
  */
+
 import {
   APPWRITE_PUBLIC_CONFIG,
-  DECISION_FLAGS,
+  DEFAULT_DECISION_FLAGS,
   TABLES,
   FUNCTIONS,
-  STORAGE_SPEC
+  STORAGE_SPEC,
+  MATCH_RULES
 } from './config.js';
 
-export {
-  APPWRITE_PUBLIC_CONFIG,
-  TABLES,
-  FUNCTIONS,
-  STORAGE_SPEC
-};
-
-// Compatibility name used by setup-appwrite-schema.js.
-export const DEFAULT_DECISION_FLAGS = DECISION_FLAGS;
+export { APPWRITE_PUBLIC_CONFIG, DEFAULT_DECISION_FLAGS, TABLES, FUNCTIONS, STORAGE_SPEC, MATCH_RULES };
 
 export function getServerDecisionFlags(env = process.env) {
   return Object.freeze({
-    MATCH_REPORTS_ACCESS: env?.SX_MATCH_REPORTS_ACCESS || DECISION_FLAGS.MATCH_REPORTS_ACCESS,
-    ADMINS_TEAM_ID: env?.SX_ADMINS_TEAM_ID || DECISION_FLAGS.ADMINS_TEAM_ID,
-    PREFS_SYNC_MODE: env?.SX_PREFS_SYNC_MODE || DECISION_FLAGS.PREFS_SYNC_MODE,
-    VIDEO_UPLOAD_MODE: env?.SX_VIDEO_UPLOAD_MODE || DECISION_FLAGS.VIDEO_UPLOAD_MODE,
-    SOCIAL_READ_VISIBILITY: env?.SX_SOCIAL_READ_VISIBILITY || DECISION_FLAGS.SOCIAL_READ_VISIBILITY
+    MATCH_REPORTS_ACCESS: env?.SX_MATCH_REPORTS_ACCESS || DEFAULT_DECISION_FLAGS.MATCH_REPORTS_ACCESS,
+    ADMINS_TEAM_ID: env?.SX_ADMINS_TEAM_ID || DEFAULT_DECISION_FLAGS.ADMINS_TEAM_ID,
+    PREFS_SYNC_MODE: env?.SX_PREFS_SYNC_MODE || DEFAULT_DECISION_FLAGS.PREFS_SYNC_MODE,
+    VIDEO_UPLOAD_MODE: env?.SX_VIDEO_UPLOAD_MODE || DEFAULT_DECISION_FLAGS.VIDEO_UPLOAD_MODE,
+    SOCIAL_READ_VISIBILITY: env?.SX_SOCIAL_READ_VISIBILITY || DEFAULT_DECISION_FLAGS.SOCIAL_READ_VISIBILITY
   });
 }
 

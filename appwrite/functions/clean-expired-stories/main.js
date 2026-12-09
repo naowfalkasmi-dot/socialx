@@ -1,15 +1,16 @@
 /**
- * Appwrite Function: sx_clean_expired_stories (CRON Scheduled Job)
- * تنظيف القصص المنتهية بعد 24 ساعة وحذف ملفاتها من Storage تلقائياً
+ * Appwrite Function: sx_clean_expired_stories (V5 CRON Scheduled Job)
+ * يتطلب ترويسة الجدولة الرسمية + إثبات تنفيذ خادمي (x-appwrite-key أو x-cron-secret) لمنع الاستدعاء العشوائي عبر HTTP
  */
-import { TABLES } from '../../config.js';
+import { TABLES } from './shared/server-config.js';
 import {
   createServerServices,
-  getHeader,
+  verifyCronExecution,
   jsonResponse,
-  extractStorageFileId,
+  resolveErrorStatusCode,
+  safeDeleteOwnedStorageFile,
   Query
-} from '../../sdk/server.js';
+} from './shared/sdk/server.js';
 
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
@@ -17,47 +18,64 @@ export async function handle(context, customDeps = null) {
     const deps = customDeps || createServerServices();
     const { tablesDB, storage, databaseId, storageBucketId } = deps;
 
-    // السماح فقط عبر مشغل الجدولة الرسمي schedule أو مفتاح نظام معتمد
-    const trigger = getHeader(req?.headers, 'x-appwrite-trigger');
-    const isCronAuthorized = trigger === 'schedule' || deps.isTrustedCron === true;
-    if (!isCronAuthorized) {
+    if (!verifyCronExecution(req, deps)) {
       return jsonResponse(res, 403, {
         ok: false,
-        error: 'ممنوع: مهمة تنظيف القصص المنتهية مخصصة للتشغيل المجدول (CRON) فقط'
+        error: 'ممنوع: مهمة تنظيف القصص المنتهية تتطلب تشغيلاً مجدولاً موثقاً من الخادم'
       });
     }
 
     const nowIso = new Date().toISOString();
-    const expired = await tablesDB.listRows({
-      databaseId,
-      tableId: TABLES.STORIES,
-      queries: [Query.lessThanEqual('expires_at', nowIso), Query.limit(100)]
-    });
-
     let deletedRows = 0;
     let deletedFiles = 0;
-    for (const story of (expired.rows || [])) {
-      const fileId = extractStorageFileId(story.media_url, storageBucketId);
-      if (fileId) {
-        try {
-          await storage.deleteFile({ bucketId: storageBucketId, fileId });
-          deletedFiles++;
-        } catch {
-          // الملف قد يكون محذوفاً مسبقاً
-        }
-      }
-      await tablesDB.deleteRow({
+    const attemptedIds = new Set();
+
+    for (let batchIdx = 0; batchIdx < 100; batchIdx++) {
+      const expired = await tablesDB.listRows({
         databaseId,
         tableId: TABLES.STORIES,
-        rowId: story.$id
+        queries: [Query.lessThanEqual('expires_at', nowIso), Query.limit(100)]
       });
-      deletedRows++;
+      const batch = expired.rows || [];
+      if (batch.length === 0) break;
+
+      let progressed = 0;
+      for (const story of batch) {
+        if (!story?.$id || attemptedIds.has(story.$id)) continue;
+        attemptedIds.add(story.$id);
+        progressed++;
+
+        const deletedFile = await safeDeleteOwnedStorageFile(
+          storage,
+          storageBucketId,
+          story.media_url,
+          story.user_id
+        );
+        if (deletedFile) deletedFiles++;
+
+        try {
+          await tablesDB.deleteRow({
+            databaseId,
+            tableId: TABLES.STORIES,
+            rowId: story.$id
+          });
+          deletedRows++;
+        } catch (err) {
+          const status = resolveErrorStatusCode(err);
+          const msg = String(err?.message || '').toLowerCase();
+          if (status !== 404 && !msg.includes('not found') && err?.type !== 'document_not_found' && err?.type !== 'row_not_found') {
+            throw err;
+          }
+        }
+      }
+
+      if (batch.length < 100 || progressed === 0) break;
     }
 
     return jsonResponse(res, 200, { ok: true, deletedRows, deletedFiles, checkedAt: nowIso });
   } catch (err) {
     if (logError) logError(err.message);
-    return jsonResponse(res, err.statusCode || 500, { ok: false, error: err.message });
+    return jsonResponse(res, resolveErrorStatusCode(err), { ok: false, error: err.message });
   }
 }
 

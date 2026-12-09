@@ -1,64 +1,195 @@
 /**
- * SocialX Appwrite shadow-mode bootstrap.
- * Initializes the Appwrite Web SDK alongside the existing Supabase app.
- * It does not create users, write data, or alter the active authentication flow.
+ * SocialX - Appwrite Cloud Shadow Integration Initializer (Browser Safe)
+ *
+ * - يهيّئ عميل Appwrite Browser SDK باستخدام config.js و sdk/browser-client.js في وضع Shadow فقط.
+ * - يُبقي Supabase مسؤولاً مؤقتاً عن تسجيل الدخول والبيانات الحالية دون استبدال window.sb.
+ * - لا ينشئ أي مستخدمين أو جداول أو بيانات تجريبية، ولا يحتوي على أي API Key.
  */
-import { APPWRITE_PUBLIC_CONFIG } from './config.js';
+
+import { APPWRITE_PUBLIC_CONFIG, SHADOW_INTEGRATION_CONFIG, STORAGE_SPEC, TABLES } from './config.js';
 import { createBrowserAppwriteClient } from './sdk/browser-client.js';
 
-const resultEl = document.getElementById('appwriteConnectionResult');
-const testButton = document.getElementById('testAppwriteConnection');
+export function initAppwriteShadow(options = {}) {
+  const win = options.win !== undefined ? options.win : (typeof window !== 'undefined' ? window : null);
+  const doc = options.doc !== undefined ? options.doc : (typeof document !== 'undefined' ? document : null);
+  const appwriteSdk = options.appwriteSdk || (win && win.Appwrite) || null;
+  const customConfig = options.customConfig || {};
+  const cfg = { ...APPWRITE_PUBLIC_CONFIG, ...customConfig };
 
-function setResult(message, state = 'info') {
-  if (!resultEl) return;
-  resultEl.textContent = message;
-  resultEl.dataset.state = state;
-}
+  let sdkInstance = null;
+  let initError = null;
 
-try {
-  if (!window.Appwrite?.Client) {
-    throw new Error('تعذر تحميل Appwrite Web SDK من شبكة CDN.');
+  if (!appwriteSdk || !appwriteSdk.Client) {
+    initError = 'لم يتم تحميل حزمة Appwrite Browser SDK (window.Appwrite) بعد';
+  } else {
+    try {
+      sdkInstance = createBrowserAppwriteClient(appwriteSdk, cfg);
+    } catch (err) {
+      initError = err && err.message ? err.message : String(err);
+    }
   }
 
-  const appwrite = createBrowserAppwriteClient(window.Appwrite, APPWRITE_PUBLIC_CONFIG);
-  // Expose only the initialized client for later, explicit migration work.
-  // The existing window.sb / Supabase auth object remains untouched.
-  window.socialxAppwriteShadow = appwrite;
-  setResult('تم تجهيز عميل Appwrite في وضع الاختبار. لم يتم إجراء اتصال بعد.', 'ready');
-} catch (error) {
-  console.error('[SocialX/Appwrite shadow] Initialization failed:', error);
-  setResult(`تعذر تهيئة Appwrite: ${error.message || 'خطأ غير معروف'}`, 'error');
+  function getDiagnostics() {
+    return {
+      sdkLoaded: Boolean(appwriteSdk && appwriteSdk.Client),
+      initialized: Boolean(sdkInstance),
+      error: initError,
+      mode: SHADOW_INTEGRATION_CONFIG.appwriteMode,
+      authProvider: SHADOW_INTEGRATION_CONFIG.authProvider,
+      dataProvider: SHADOW_INTEGRATION_CONFIG.dataProvider,
+      endpoint: cfg.endpoint,
+      projectId: cfg.projectId,
+      databaseId: cfg.databaseId,
+      storageBucketId: cfg.storageBucketId,
+      tablesConfigured: Object.keys(TABLES).length,
+      maxBucketBytes: STORAGE_SPEC.maximumFileSize,
+      services: {
+        client: Boolean(sdkInstance && sdkInstance.client),
+        account: Boolean(sdkInstance && sdkInstance.account),
+        tablesDB: Boolean(sdkInstance && sdkInstance.tablesDB),
+        storage: Boolean(sdkInstance && sdkInstance.storage),
+        functions: Boolean(sdkInstance && sdkInstance.functions),
+        realtime: Boolean(sdkInstance && sdkInstance.realtime)
+      }
+    };
+  }
+
+  async function testConnection() {
+    const diag = getDiagnostics();
+    if (!sdkInstance) {
+      return {
+        ok: false,
+        sdkLoaded: diag.sdkLoaded,
+        initialized: false,
+        message: '❌ فشل تهيئة Appwrite Browser SDK: ' + (initError || 'SDK غير متوفر'),
+        diagnostics: diag
+      };
+    }
+
+    try {
+      const pingRes = await sdkInstance.ping();
+      return {
+        ok: true,
+        sdkLoaded: true,
+        initialized: true,
+        latencyMs: pingRes.latencyMs,
+        endpoint: pingRes.endpoint,
+        projectId: pingRes.projectId,
+        databaseId: pingRes.databaseId,
+        storageBucketId: pingRes.storageBucketId,
+        response: pingRes.response,
+        message:
+          '✅ تم التحقق من Appwrite Browser SDK والاتصال بـ Cloud بنجاح (' +
+          pingRes.latencyMs +
+          'ms) — Project: ' +
+          pingRes.projectId,
+        diagnostics: diag
+      };
+    } catch (err) {
+      const rawMsg = err && err.message ? err.message : String(err);
+      const code = Number(err && (err.code || err.status) || 0);
+      const isNetworkOrCors =
+        /failed to fetch|network|cors|load failed/i.test(rawMsg) || code === 0;
+      return {
+        ok: false,
+        sdkLoaded: true,
+        initialized: true,
+        code,
+        endpoint: cfg.endpoint,
+        projectId: cfg.projectId,
+        databaseId: cfg.databaseId,
+        storageBucketId: cfg.storageBucketId,
+        error: rawMsg,
+        message: isNetworkOrCors
+          ? '⚠️ Appwrite Browser SDK مهيّأ بنجاح، لكن تعذر إتمام طلب Ping الشبكي (' +
+            rawMsg +
+            '). تأكد من تسجيل نطاق الموقع ضمن Platforms في Appwrite Console ومن الاتصال بالإنترنت.'
+          : '⚠️ استجاب خادم Appwrite برمز (' + (code || 'error') + '): ' + rawMsg,
+        diagnostics: diag
+      };
+    }
+  }
+
+  function renderAboutStatus(targetResultEl) {
+    if (!doc) return;
+    const diag = getDiagnostics();
+    const statusEl = doc.getElementById('appwriteSdkStatus');
+    if (statusEl) {
+      statusEl.textContent = diag.initialized
+        ? '✅ Appwrite Browser SDK مهيّأ (Shadow Mode) | المصادقة والبيانات الحالية: Supabase'
+        : '❌ تعذر تهيئة Appwrite Browser SDK: ' + (diag.error || 'غير معروف');
+    }
+    const endpointEl = doc.getElementById('appwriteEndpointText');
+    if (endpointEl) endpointEl.textContent = cfg.endpoint;
+    const projectEl = doc.getElementById('appwriteProjectText');
+    if (projectEl) projectEl.textContent = cfg.projectId;
+    const dbEl = doc.getElementById('appwriteDatabaseText');
+    if (dbEl) dbEl.textContent = cfg.databaseId;
+    const bucketEl = doc.getElementById('appwriteBucketText');
+    if (bucketEl) bucketEl.textContent = cfg.storageBucketId;
+
+    const btn = doc.getElementById('testAppwriteBtn');
+    const outEl = targetResultEl || doc.getElementById('appwriteTestResult');
+    if (btn && !btn.dataset.sxAppwriteBound) {
+      btn.dataset.sxAppwriteBound = '1';
+      btn.onclick = async () => {
+        const resultNode = targetResultEl || doc.getElementById('appwriteTestResult');
+        const originalText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'جاري اختبار Appwrite...';
+        if (resultNode) resultNode.textContent = 'جاري التحقق من تهيئة SDK والاتصال الآمن بـ ping...';
+        try {
+          const res = await testConnection();
+          if (resultNode) resultNode.textContent = res.message;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = originalText;
+        }
+      };
+    }
+    if (outEl && !outEl.textContent) {
+      outEl.textContent = 'اضغط على الزر لفحص جاهزية Appwrite Browser SDK دون إنشاء أي بيانات.';
+    }
+  }
+
+  const api = {
+    version: SHADOW_INTEGRATION_CONFIG.version,
+    mode: SHADOW_INTEGRATION_CONFIG.appwriteMode,
+    authProvider: SHADOW_INTEGRATION_CONFIG.authProvider,
+    dataProvider: SHADOW_INTEGRATION_CONFIG.dataProvider,
+    initialized: Boolean(sdkInstance),
+    error: initError,
+    config: cfg,
+    sdk: sdkInstance,
+    client: sdkInstance ? sdkInstance.client : null,
+    account: sdkInstance ? sdkInstance.account : null,
+    tablesDB: sdkInstance ? sdkInstance.tablesDB : null,
+    storage: sdkInstance ? sdkInstance.storage : null,
+    functions: sdkInstance ? sdkInstance.functions : null,
+    realtime: sdkInstance ? sdkInstance.realtime : null,
+    getDiagnostics,
+    testConnection,
+    renderAboutStatus
+  };
+
+  if (win) {
+    win.SocialXAppwrite = api;
+    win.sxAppwrite = api;
+    win.appwriteShadow = api;
+  }
+
+  if (doc) {
+    const bind = () => renderAboutStatus();
+    if (doc.readyState === 'loading' && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('DOMContentLoaded', bind);
+    } else {
+      bind();
+    }
+  }
+
+  return api;
 }
 
-if (testButton) {
-  testButton.addEventListener('click', async () => {
-    const appwrite = window.socialxAppwriteShadow;
-    if (!appwrite) {
-      setResult('لم تتم تهيئة عميل Appwrite. تحقق من تحميل SDK ثم أعد تحميل الصفحة.', 'error');
-      return;
-    }
-
-    testButton.disabled = true;
-    setResult('جارٍ اختبار الوصول إلى مشروع Appwrite…', 'pending');
-    try {
-      // A read-only account request is intentional. Without an Appwrite session,
-      // a 401 response proves the browser reached the Appwrite project endpoint.
-      await appwrite.account.get();
-      setResult('نجح الاتصال، وهناك جلسة Appwrite نشطة في هذا المتصفح.', 'success');
-    } catch (error) {
-      const code = Number(error?.code || error?.status || 0);
-      const message = String(error?.message || '');
-      const isUnauthorized = code === 401 || /unauthorized|missing.*session|not logged in/i.test(message);
-      if (isUnauthorized) {
-        setResult('نجح الوصول إلى Appwrite Project. لا توجد جلسة Appwrite حالياً، وهذا متوقع لأن تسجيل الدخول ما زال عبر Supabase.', 'success');
-      } else if (error instanceof TypeError || /failed to fetch|network|cors/i.test(message)) {
-        setResult('فشل الاتصال الشبكي. تحقق من Endpoint ومن إضافة نطاق GitHub Pages ضمن Appwrite Web Platforms.', 'error');
-      } else {
-        setResult(`وصل الطلب إلى Appwrite لكن أعاد خطأ (${code || 'غير معروف'}): ${message || 'راجع Console للمزيد'}`, 'error');
-      }
-      console.error('[SocialX/Appwrite shadow] Connection test:', error);
-    } finally {
-      testButton.disabled = false;
-    }
-  });
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  initAppwriteShadow({ win: window, doc: document });
 }

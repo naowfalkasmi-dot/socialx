@@ -1,19 +1,21 @@
 /**
- * Appwrite Function: sx_manage_profile
- * إدارة الملف الشخصي للمستخدم (إنشاء/تحديث البروفايل، التحقق من اسم المستخدم، تحديث الصورة وحذف القديمة)
+ * Appwrite Function: sx_manage_profile (V5)
+ * إدارة الملف الشخصي للمستخدم مع منع انتحال الهوية وحماية created_at والتحقق من روابط HTTPS وحذف الصورة القديمة المملوكة فقط
  */
-import { TABLES } from '../../config.js';
-import { generateRowPermissions } from '../../permissions.js';
+import { TABLES } from './shared/server-config.js';
+import { generateRowPermissions } from './shared/permissions.js';
 import {
   createServerServices,
   authenticateCaller,
   rejectSpoofedIdentity,
   parseJsonBody,
   jsonResponse,
+  resolveErrorStatusCode,
   safeDeleteOwnedStorageFile,
+  validateAndAssertOwnedStorageMedia,
   Query,
   ID
-} from '../../sdk/server.js';
+} from './shared/sdk/server.js';
 
 const USERNAME_RE = /^[\p{L}\p{N}_]{3,20}$/u;
 
@@ -21,19 +23,19 @@ export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
     const deps = customDeps || createServerServices();
-    const { tablesDB, storage, databaseId, storageBucketId } = deps;
+    const { tablesDB, storage, databaseId, storageBucketId, decisionFlags } = deps;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
     rejectSpoofedIdentity(body, auth.userId, ['user_id']);
 
-    const action = body.action || 'upsert';
+    const action = String(body.action || 'upsert').trim();
 
     if (action === 'upsert' || action === 'update') {
       const username = typeof body.username === 'string' ? body.username.trim() : '';
       const bio = typeof body.bio === 'string' ? body.bio.trim() : '';
-      const avatarUrl = typeof body.avatar_url === 'string' ? body.avatar_url.trim() : '';
+      const rawAvatarUrl = typeof body.avatar_url === 'string' ? body.avatar_url.trim() : '';
 
-      if (username && !USERNAME_RE.test(username)) {
+      if (body.username !== undefined && !USERNAME_RE.test(username)) {
         return jsonResponse(res, 400, {
           ok: false,
           error: 'اسم المستخدم يجب أن يكون بين 3 و20 حرفاً (أحرف أو أرقام أو _) فقط'
@@ -42,9 +44,8 @@ export async function handle(context, customDeps = null) {
       if (bio.length > 150) {
         return jsonResponse(res, 400, { ok: false, error: 'النبذة التعريفية يجب ألا تتجاوز 150 حرفاً' });
       }
-      if (avatarUrl.length > 500) {
-        return jsonResponse(res, 400, { ok: false, error: 'رابط الصورة الشخصية طويل جداً' });
-      }
+
+      const avatarUrl = await validateAndAssertOwnedStorageMedia(storage, storageBucketId, rawAvatarUrl, auth.userId);
 
       const existingRes = await tablesDB.listRows({
         databaseId,
@@ -66,8 +67,8 @@ export async function handle(context, customDeps = null) {
       }
 
       if (!existing) {
-        if (!username) {
-          return jsonResponse(res, 400, { ok: false, error: 'اسم المستخدم مطلوب لإنشاء الملف الشخصي' });
+        if (!username || !USERNAME_RE.test(username)) {
+          return jsonResponse(res, 400, { ok: false, error: 'اسم المستخدم الصحيح مطلوب لإنشاء الملف الشخصي' });
         }
         const rowData = {
           user_id: auth.userId,
@@ -81,19 +82,19 @@ export async function handle(context, customDeps = null) {
           tableId: TABLES.PROFILES,
           rowId: ID.unique(),
           data: rowData,
-          permissions: generateRowPermissions(TABLES.PROFILES, rowData)
+          permissions: generateRowPermissions(TABLES.PROFILES, rowData, decisionFlags)
         });
         return jsonResponse(res, 201, { ok: true, profile: created });
       }
 
-      // عند التحديث: يُمنع تعديل user_id أو created_at نهائياً
+      // تقييد التحديث على الحقول المسموحة فقط (منع تغيير user_id و created_at)
       const updateData = {};
       if (body.username !== undefined) updateData.username = username;
       if (body.bio !== undefined) updateData.bio = bio;
       if (body.avatar_url !== undefined) updateData.avatar_url = avatarUrl;
 
       if (body.avatar_url !== undefined && existing.avatar_url && existing.avatar_url !== avatarUrl) {
-        await safeDeleteOwnedStorageFile(storage, storageBucketId, existing.avatar_url, auth.userId);
+        await safeDeleteOwnedStorageFile(storage, storageBucketId, existing.avatar_url, auth.userId, tablesDB, databaseId, TABLES.PROFILES, existing.$id);
       }
 
       const updated = await tablesDB.updateRow({
@@ -116,7 +117,7 @@ export async function handle(context, customDeps = null) {
         return jsonResponse(res, 404, { ok: false, error: 'الملف الشخصي غير موجود' });
       }
       if (existing.avatar_url) {
-        await safeDeleteOwnedStorageFile(storage, storageBucketId, existing.avatar_url, auth.userId);
+        await safeDeleteOwnedStorageFile(storage, storageBucketId, existing.avatar_url, auth.userId, tablesDB, databaseId, TABLES.PROFILES, existing.$id);
       }
       const updated = await tablesDB.updateRow({
         databaseId,
@@ -130,7 +131,7 @@ export async function handle(context, customDeps = null) {
     return jsonResponse(res, 400, { ok: false, error: `إجراء غير مدعوم: ${action}` });
   } catch (err) {
     if (logError) logError(err.message);
-    return jsonResponse(res, err.statusCode || 500, { ok: false, error: err.message });
+    return jsonResponse(res, resolveErrorStatusCode(err), { ok: false, error: err.message });
   }
 }
 

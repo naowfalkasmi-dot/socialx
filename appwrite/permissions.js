@@ -1,17 +1,12 @@
 /**
- * SocialX - Unified Table & Row Permissions Engine (Appwrite TablesDB)
+ * SocialX V5 - Unified Table, Row & Storage File Permissions Engine
  *
- * هذا الملف يطبّق الصلاحيات الفعلية على مستوى الجدول وعلى مستوى كل صف (Row Permissions)
- * وعلى مستوى ملفات التخزين (File Permissions) بحيث تُستدعى برمجياً عند كل عملية إنشاء
- * داخل Appwrite Functions، ويُتحقق منها داخل setup-appwrite-schema.js.
- *
- * مبادئ الأمان المطبقة:
- * 1. تفعيل rowSecurity: true على جميع الجداول الـ 16.
- * 2. عدم منح صلاحية Create على الجداول للعميل مباشرة عندما يكون هناك حقل ملكية (user_id / sender_id / ...)
- *    لمنع انتحال هوية المستخدم أو تمرير صلاحيات صف مزورة.
- * 3. عدم منح صلاحية Update على الصف للعميل مباشرة في الجداول التي تحتوي حقولاً حساسة أو غير قابلة للتغيير،
- *    لأن Appwrite لا يدعم تقييد Update على مستوى العمود (Column-Level ACL). التحديثات تمر عبر Functions.
- * 4. إغلاق القراءة على مستوى الجدول (Table Read: []) لأي جدول يحتوي بيانات خاصة أو حساسة أو تتطلب أهلية.
+ * ملاحظة:
+ * - يمكن استيراد هذا الملف على الخادم (Node / Appwrite Functions / setup-appwrite-schema.js)
+ *   كما يحتوي على تمثيل متوافق مع صيغة صلاحيات Appwrite القياسية دون استخدام `process`.
+ * - جميع الجداول الـ 16 مفعّل عليها `rowSecurity: true`.
+ * - باكت التخزين `socialx_media` لا يمنح أي صلاحية `read("any")` أو `read("users")` على مستوى Bucket
+ *   لضمان عدم تجاوز `fileSecurity: true` والوصول إلى الملفات الخاصة عبر معرف الملف فقط.
  */
 
 import { Permission, Role } from 'node-appwrite';
@@ -21,9 +16,6 @@ export function getSocialReadRole(flags = DECISION_FLAGS) {
   return flags.SOCIAL_READ_VISIBILITY === 'public_any' ? Role.any() : Role.users();
 }
 
-/**
- * تعريف سياسات الجداول الـ 16 (Table-Level & Row-Level)
- */
 export function buildTablePolicies(flags = DECISION_FLAGS) {
   const socialReadRole = getSocialReadRole(flags);
   const adminTeamId = flags.MATCH_REPORTS_ACCESS === 'admins_team' && flags.ADMINS_TEAM_ID
@@ -34,37 +26,33 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.PROFILES]: {
       rowSecurity: true,
       tablePermissions: [Permission.read(socialReadRole)],
-      clientCreateAllowed: false, // عبر Function manage-profile لضمان user_id = caller
-      clientUpdateAllowed: false, // عبر Function manage-profile لمنع تغيير user_id/created_at
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
       clientDeleteAllowed: false,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'profiles.user_id');
-        return [
-          Permission.read(socialReadRole)
-        ];
+        return [Permission.read(socialReadRole)];
       }
     },
 
     [TABLES.POSTS]: {
       rowSecurity: true,
       tablePermissions: [Permission.read(socialReadRole)],
-      clientCreateAllowed: false, // عبر Function manage-post
-      clientUpdateAllowed: false, // عبر Function manage-post (تعديل content و edited_at فقط)
-      clientDeleteAllowed: false, // عبر Function manage-post لحذف الوسائط المرتبطة أيضاً
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
+      clientDeleteAllowed: false,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'posts.user_id');
-        return [
-          Permission.read(socialReadRole)
-        ];
+        return [Permission.read(socialReadRole)];
       }
     },
 
     [TABLES.POST_LIKES]: {
       rowSecurity: true,
       tablePermissions: [Permission.read(socialReadRole)],
-      clientCreateAllowed: false, // عبر Function manage-interaction لضمان user_id وتوليد الإشعار
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // الحذف الآمن لإلغاء الإعجاب مسموح لصاحب الإعجاب فقط عبر Row Permission
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'post_likes.user_id');
         return [
@@ -77,9 +65,9 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.POST_COMMENTS]: {
       rowSecurity: true,
       tablePermissions: [Permission.read(socialReadRole)],
-      clientCreateAllowed: false, // عبر Function manage-interaction
-      clientUpdateAllowed: false, // عبر Function manage-interaction (تعديل body و edited_at فقط)
-      clientDeleteAllowed: true,  // الحذف الآمن مسموح لصاحب التعليق فقط
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'post_comments.user_id');
         return [
@@ -92,9 +80,9 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.FOLLOWS]: {
       rowSecurity: true,
       tablePermissions: [Permission.read(socialReadRole)],
-      clientCreateAllowed: false, // عبر Function manage-interaction
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // إلغاء المتابعة مسموح للمتابع فقط
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.follower_id, 'follows.follower_id');
         return [
@@ -106,26 +94,22 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
 
     [TABLES.MATCH_PROFILES]: {
       rowSecurity: true,
-      // هام: Table Permissions فارغة تماماً لمنع غير المؤهلين من الاستعلام المباشر أو قراءة الملفات المخفية عبر Realtime
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function manage-match-profile
-      clientUpdateAllowed: false, // عبر Function manage-match-profile
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
       clientDeleteAllowed: false,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'match_profiles.user_id');
-        // القراءة المباشرة مسموحة لصاحب الملف فقط؛ التصفح للآخرين يتم حصراً عبر Function تتحقق من الأهلية و visible والحظر
-        return [
-          Permission.read(Role.user(row.user_id))
-        ];
+        return [Permission.read(Role.user(row.user_id))];
       }
     },
 
     [TABLES.MATCH_LIKES]: {
       rowSecurity: true,
-      tablePermissions: [], // مغلق عن العموم والمستلم لمنع كشف الإعجاب السري قبل التطابق
-      clientCreateAllowed: false, // عبر Function handle-match-swipe
+      tablePermissions: [],
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // صاحب الإعجاب فقط يمكنه سحبه
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.from_user, 'match_likes.from_user');
         return [
@@ -138,9 +122,9 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.MATCH_PASSES]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function handle-match-swipe
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // لإعادة التخطيات من الإعدادات لصاحبها فقط
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.from_user, 'match_passes.from_user');
         return [
@@ -153,9 +137,9 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.MATCH_BLOCKS]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function manage-match-safety (لإزالة الإعجابات المتبادلة أيضاً)
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // إلغاء الحظر لصاحب الحظر فقط
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.blocker, 'match_blocks.blocker');
         return [
@@ -168,7 +152,7 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.MATCH_REPORTS]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function submit-report
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
       clientDeleteAllowed: false,
       generateRowPermissions: () => {
@@ -178,15 +162,15 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
             Permission.update(Role.team(adminTeamId))
           ];
         }
-        return []; // الخادم والمشرفون عبر Function فقط
+        return [];
       }
     },
 
     [TABLES.MESSAGES]: {
       rowSecurity: true,
-      tablePermissions: [], // مغلق لمنع أي طرف ثالث من القراءة أو Realtime
-      clientCreateAllowed: false, // عبر Function send-message-secure (التحقق من التطابق وعدم الحظر)
-      clientUpdateAllowed: false, // تحديث read_at يمر حصراً عبر Function لمنع تغيير نص الرسالة أو الهويات
+      tablePermissions: [],
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
       clientDeleteAllowed: false,
       generateRowPermissions: (row) => {
         assertId(row.sender_id, 'messages.sender_id');
@@ -204,37 +188,33 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.STORIES]: {
       rowSecurity: true,
       tablePermissions: [Permission.read(socialReadRole)],
-      clientCreateAllowed: false, // عبر Function manage-story لفرض expires_at = +24h من الخادم
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: false, // عبر Function manage-story لحذف الملف من Storage أيضاً
+      clientDeleteAllowed: false,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'stories.user_id');
-        return [
-          Permission.read(socialReadRole)
-        ];
+        return [Permission.read(socialReadRole)];
       }
     },
 
     [TABLES.USER_SETTINGS]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function manage-user-data
-      clientUpdateAllowed: false, // عبر Function manage-user-data لمنع تعديل user_id
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
       clientDeleteAllowed: false,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'user_settings.user_id');
-        return [
-          Permission.read(Role.user(row.user_id))
-        ];
+        return [Permission.read(Role.user(row.user_id))];
       }
     },
 
     [TABLES.NOTIFICATIONS]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function create-notification حصرياً
-      clientUpdateAllowed: false, // تحديث read:true عبر Function لمنع تزوير actor_id أو type أو body
-      clientDeleteAllowed: true,  // حذف الإشعار مسموح لصاحبه فقط
+      clientCreateAllowed: false,
+      clientUpdateAllowed: false,
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'notifications.user_id');
         return [
@@ -247,9 +227,9 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.SAVED_POSTS]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function manage-user-data
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // إلغاء الحفظ لصاحب الحفظ فقط
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'saved_posts.user_id');
         return [
@@ -262,9 +242,9 @@ export function buildTablePolicies(flags = DECISION_FLAGS) {
     [TABLES.HIDDEN_ITEMS]: {
       rowSecurity: true,
       tablePermissions: [],
-      clientCreateAllowed: false, // عبر Function manage-user-data
+      clientCreateAllowed: false,
       clientUpdateAllowed: false,
-      clientDeleteAllowed: true,  // إلغاء الإخفاء لصاحبه فقط
+      clientDeleteAllowed: true,
       generateRowPermissions: (row) => {
         assertId(row.user_id, 'hidden_items.user_id');
         return [
@@ -282,9 +262,6 @@ function assertId(val, label) {
   }
 }
 
-/**
- * الدالة الفعلية الموحدة التي تستدعيها Functions لإنشاء مصفوفة الصلاحيات لأي صف جديد
- */
 export function generateRowPermissions(tableId, rowData, flags = DECISION_FLAGS) {
   const policies = buildTablePolicies(flags);
   const policy = policies[tableId];
@@ -295,41 +272,60 @@ export function generateRowPermissions(tableId, rowData, flags = DECISION_FLAGS)
 }
 
 /**
- * توليد صلاحيات باكت التخزين socialx_media وصلاحيات الملفات الفردية
+ * صلاحيات باكت التخزين socialx_media (إلغاء أي قراءة على مستوى الباكت!)
+ * في Appwrite، وجود read("users") أو read("any") على الباكت يسمح بالوصول لأي ملف
+ * حتى مع تفعيل fileSecurity: true. لذا يجب الاقتصار على create("users") فقط على مستوى الباكت.
  */
-export function getStorageBucketPermissions(flags = DECISION_FLAGS) {
-  const socialReadRole = getSocialReadRole(flags);
-  // القراءة على مستوى الباكت فارغة عند تفعيل fileSecurity: true لضمان عدم قراءة ملفات خاصة إلا بصلاحية الملف
-  // والرفع مسموح فقط للمستخدمين المسجلين (أو عبر Function) مع تحديد صلاحيات الملف للمالك
+export function getStorageBucketPermissions() {
   return {
     fileSecurity: true,
-    // لا تمنح قراءة عامة على مستوى الباكت؛ كل ملف يحدد قراءته عبر generateFilePermissions.
     bucketPermissions: [
       Permission.create(Role.users())
-    ],
-    recommendedStrictBucketPermissions: [
-      Permission.create(Role.users()) // Table/Bucket Read فارغ [] وجميع الملفات تعتمد File Security فردياً
     ]
   };
 }
 
-export function generateFilePermissions(ownerId, visibility = 'social', flags = DECISION_FLAGS) {
+/**
+ * توليد صلاحيات كل ملف بشكل مستقل حسب نوع الوسائط:
+ * - social: ملفات عامة/اجتماعية (صور المنشورات والريلز والقصص والصور الشخصية حسب SOCIAL_READ_VISIBILITY)
+ * - private: ملفات خاصة بالمستخدم فقط (تصدير، مسودات، صور خاصة)
+ * - match_media: صور بروفايل التعارف (مقفولة على المالك فقط، ويُمنح الوصول للمؤهلين غير المحظورين عبر الخادم فقط)
+ * - direct_message: مرفقات الرسائل (تُقرأ حصراً من المالك والمستلم peerId فقط)
+ */
+export function generateFilePermissions(ownerId, visibility = 'private', options = {}) {
   assertId(ownerId, 'storage.ownerId');
-  const readRole = visibility === 'private'
-    ? Role.user(ownerId)
-    : visibility === 'match'
-      ? Role.users()
-      : getSocialReadRole(flags);
+  const flags = options.flags || DECISION_FLAGS;
 
-  return [
-    Permission.read(readRole),
-    Permission.delete(Role.user(ownerId))
-  ];
+  if (visibility === 'private' || visibility === 'match_media') {
+    return [
+      Permission.read(Role.user(ownerId)),
+      Permission.delete(Role.user(ownerId))
+    ];
+  }
+
+  if (visibility === 'direct_message') {
+    assertId(options.peerId, 'storage.peerId');
+    if (options.peerId === ownerId) {
+      throw new Error('لا يمكن مشاركة مرفق رسالة خاصة مع نفس المرسل فقط');
+    }
+    return [
+      Permission.read(Role.user(ownerId)),
+      Permission.read(Role.user(options.peerId)),
+      Permission.delete(Role.user(ownerId))
+    ];
+  }
+
+  if (visibility === 'social') {
+    const socialReadRole = getSocialReadRole(flags);
+    return [
+      Permission.read(socialReadRole),
+      Permission.delete(Role.user(ownerId))
+    ];
+  }
+
+  throw new Error(`سياسة خصوصية غير مدعومة للملف: ${visibility}`);
 }
 
-/**
- * التحقق البرمجي من عدم وجود تعارضات بين صلاحيات الجدول وصلاحيات الصفوف
- */
 export function validatePermissionsConsistency(flags = DECISION_FLAGS) {
   const policies = buildTablePolicies(flags);
   const errors = [];
@@ -355,7 +351,7 @@ export function validatePermissionsConsistency(flags = DECISION_FLAGS) {
       p.startsWith('create(') || p.startsWith('update(') || p.startsWith('delete(')
     );
     if (hasTableWrite) {
-      errors.push(`الجدول ${tableId} يحتوي صلاحية كتابة/حذف عامة على مستوى الجدول وهذا ممنوع أمنياً`);
+      errors.push(`الجدول ${tableId} يحتوي صلاحية كتابة/حذف على مستوى الجدول وهذا ممنوع أمنياً`);
     }
     if (privateTables.includes(tableId) && hasTableRead) {
       errors.push(`الجدول الخاص ${tableId} يمنح صلاحية قراءة على مستوى الجدول وهذا يكشف صفوفاً خاصة`);
@@ -365,10 +361,23 @@ export function validatePermissionsConsistency(flags = DECISION_FLAGS) {
     }
   }
 
-  // التحقق الفعلي من مخرجات generateRowPermissions لجدول messages الحساس
+  if (flags.MATCH_REPORTS_ACCESS === 'admins_team' && !flags.ADMINS_TEAM_ID) {
+    errors.push('تم تفعيل SX_MATCH_REPORTS_ACCESS=admins_team دون تحديد SX_ADMINS_TEAM_ID');
+  }
+
   const msgPerms = generateRowPermissions(TABLES.MESSAGES, { sender_id: 'u1', receiver_id: 'u2' }, flags);
   if (msgPerms.some(p => p.startsWith('update(') || p.includes('any') || p.includes('users'))) {
     errors.push('صلاحيات صف messages تسمح بالتحديث أو القراءة العامة وهذا خرق أمني');
+  }
+
+  const bucketSpec = getStorageBucketPermissions();
+  if (!bucketSpec.fileSecurity || bucketSpec.bucketPermissions.some(p => p.startsWith('read('))) {
+    errors.push('باكت التخزين لا يجب أن يمنح أي صلاحية read على مستوى الباكت عند تفعيل fileSecurity');
+  }
+
+  const privateFilePerms = generateFilePermissions('u1', 'private', { flags });
+  if (privateFilePerms.some(p => p.includes('users') || p.includes('any'))) {
+    errors.push('صلاحيات الملف الخاص تحتوي قراءة عامة أو لجميع المستخدمين');
   }
 
   return { valid: errors.length === 0, errors };

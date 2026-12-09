@@ -1,19 +1,24 @@
 /**
- * Appwrite Function: sx_manage_story
- * إدارة القصص المؤقتة (24 ساعة) مع فرض expires_at من الخادم وحذف الوسائط عند الإزالة
+ * Appwrite Function: sx_manage_story (V5)
+ * إدارة القصص المؤقتة (24 ساعة) مع التحقق من روابط HTTPS وحساب expires_at على الخادم واستبعاد المحظورين
  */
-import { TABLES } from '../../config.js';
-import { generateRowPermissions } from '../../permissions.js';
+import { TABLES } from './shared/server-config.js';
+import { generateRowPermissions } from './shared/permissions.js';
 import {
   createServerServices,
   authenticateCaller,
   rejectSpoofedIdentity,
   parseJsonBody,
   jsonResponse,
+  resolveErrorStatusCode,
+  safeGetRow,
+  listAllRows,
+  getBlockedPeerIds,
   safeDeleteOwnedStorageFile,
+  validateAndAssertOwnedStorageMedia,
   Query,
   ID
-} from '../../sdk/server.js';
+} from './shared/sdk/server.js';
 
 const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -21,7 +26,7 @@ export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
     const deps = customDeps || createServerServices();
-    const { tablesDB, storage, databaseId, storageBucketId } = deps;
+    const { tablesDB, storage, databaseId, storageBucketId, decisionFlags } = deps;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
     rejectSpoofedIdentity(body, auth.userId, ['user_id']);
@@ -29,12 +34,12 @@ export async function handle(context, customDeps = null) {
     const action = String(body.action || 'create').trim();
 
     if (action === 'create') {
-      const mediaUrl = typeof body.media_url === 'string' ? body.media_url.trim() : '';
+      const rawMediaUrl = typeof body.media_url === 'string' ? body.media_url.trim() : '';
       const kind = String(body.kind || '').trim();
       const caption = typeof body.caption === 'string' ? body.caption.trim() : '';
 
-      if (!mediaUrl || mediaUrl.length > 500) {
-        return jsonResponse(res, 400, { ok: false, error: 'رابط الوسائط مطلوب ويجب ألا يتجاوز 500 حرف' });
+      if (!rawMediaUrl) {
+        return jsonResponse(res, 400, { ok: false, error: 'رابط الوسائط مطلوب للقصة' });
       }
       if (kind !== 'image' && kind !== 'video') {
         return jsonResponse(res, 400, { ok: false, error: 'نوع القصة يجب أن يكون image أو video فقط' });
@@ -43,6 +48,8 @@ export async function handle(context, customDeps = null) {
         return jsonResponse(res, 400, { ok: false, error: 'وصف القصة يجب ألا يتجاوز 200 حرف' });
       }
 
+      const mediaUrl = await validateAndAssertOwnedStorageMedia(storage, storageBucketId, rawMediaUrl, auth.userId);
+
       const now = Date.now();
       const rowData = {
         user_id: auth.userId,
@@ -50,7 +57,7 @@ export async function handle(context, customDeps = null) {
         kind,
         caption,
         created_at: new Date(now).toISOString(),
-        expires_at: new Date(now + STORY_TTL_MS).toISOString() // محسوب حصراً في الخادم
+        expires_at: new Date(now + STORY_TTL_MS).toISOString()
       };
 
       const created = await tablesDB.createRow({
@@ -58,7 +65,7 @@ export async function handle(context, customDeps = null) {
         tableId: TABLES.STORIES,
         rowId: ID.unique(),
         data: rowData,
-        permissions: generateRowPermissions(TABLES.STORIES, rowData)
+        permissions: generateRowPermissions(TABLES.STORIES, rowData, decisionFlags)
       });
 
       return jsonResponse(res, 201, { ok: true, story: created });
@@ -66,15 +73,15 @@ export async function handle(context, customDeps = null) {
 
     if (action === 'delete') {
       const storyId = String(body.story_id || '').trim();
-      if (!storyId) return jsonResponse(res, 400, { ok: false, error: 'معرف القصة مطلوب' });
+      if (!storyId || storyId.length > 36) return jsonResponse(res, 400, { ok: false, error: 'معرف القصة غير صالح' });
 
-      const existing = await tablesDB.getRow({ databaseId, tableId: TABLES.STORIES, rowId: storyId });
+      const existing = await safeGetRow(tablesDB, databaseId, TABLES.STORIES, storyId);
       if (!existing) return jsonResponse(res, 404, { ok: false, error: 'القصة غير موجودة' });
       if (existing.user_id !== auth.userId) {
         return jsonResponse(res, 403, { ok: false, error: 'غير مسموح لك بحذف قصة مستخدم آخر' });
       }
 
-      await safeDeleteOwnedStorageFile(storage, storageBucketId, existing.media_url, auth.userId);
+      await safeDeleteOwnedStorageFile(storage, storageBucketId, existing.media_url, auth.userId, tablesDB, databaseId, TABLES.STORIES, existing.$id);
       await tablesDB.deleteRow({ databaseId, tableId: TABLES.STORIES, rowId: storyId });
 
       return jsonResponse(res, 200, { ok: true, deletedStoryId: storyId });
@@ -82,22 +89,24 @@ export async function handle(context, customDeps = null) {
 
     if (action === 'listActive') {
       const nowIso = new Date().toISOString();
-      const list = await tablesDB.listRows({
-        databaseId,
-        tableId: TABLES.STORIES,
-        queries: [
-          Query.greaterThan('expires_at', nowIso),
-          Query.orderAsc('expires_at'),
-          Query.limit(100)
-        ]
-      });
-      return jsonResponse(res, 200, { ok: true, stories: list.rows || [] });
+      const [activeRows, blockedIds] = await Promise.all([
+        listAllRows(
+          tablesDB,
+          databaseId,
+          TABLES.STORIES,
+          [Query.greaterThan('expires_at', nowIso), Query.orderAsc('created_at')],
+          100
+        ),
+        getBlockedPeerIds(tablesDB, databaseId, auth.userId)
+      ]);
+      const stories = activeRows.filter(s => !blockedIds.has(s.user_id));
+      return jsonResponse(res, 200, { ok: true, stories });
     }
 
     return jsonResponse(res, 400, { ok: false, error: `إجراء غير مدعوم: ${action}` });
   } catch (err) {
     if (logError) logError(err.message);
-    return jsonResponse(res, err.statusCode || 500, { ok: false, error: err.message });
+    return jsonResponse(res, resolveErrorStatusCode(err), { ok: false, error: err.message });
   }
 }
 

@@ -1,15 +1,16 @@
 /**
- * SocialX - Appwrite Browser SDK Client Adapter (Safe for GitHub Pages)
+ * SocialX V5 - Browser-Safe Appwrite SDK Client Adapter (GitHub Pages Ready)
  *
  * ملاحظة أمان:
- * - هذا الملف مخصص للمتصفح فقط ولا يحتوي على أي API Key أو أسرار.
- * - يستعلم مباشرة من TablesDB و Realtime للجداول ذات القراءة المصرح بها فقط،
- *   بينما تمر جميع عمليات الإنشاء والتعديل والعمليات الحساسة عبر Appwrite Functions
- *   مع تمرير JWT الموثق الخاص بالمستخدم في ترويسة x-appwrite-user-jwt.
- * - لا يتم تفعيله تلقائياً بدلاً من Supabase في index.html حتى يقرر المالك بدء الترحيل.
+ * - خالٍ تماماً من متغيرات البيئة الخادمية أو أي مفاتيح سرية.
+ * - يستعلم مباشرة من TablesDB و Realtime فقط للجداول المصرح بها.
+ * - عند رفع الملفات إلى `socialx_media`، يفرض صلاحيات مستقلة لكل ملف (`fileSecurity: true`):
+ *   - `private` / `match_media`: مقصور على المالك فقط `read("user:<ownerId>")`.
+ *   - `direct_message`: مقصور على المالك والمستلم فقط `peerId`.
+ *   - `social`: للمستخدمين المسجلين (أو العموم حسب DECISION_FLAGS).
  */
 
-import { APPWRITE_PUBLIC_CONFIG, FUNCTIONS, STORAGE_SPEC, TABLES } from '../config.js';
+import { APPWRITE_PUBLIC_CONFIG, DECISION_FLAGS, FUNCTIONS, STORAGE_SPEC, TABLES } from '../config.js';
 
 export function createBrowserAppwriteClient(appwriteSdk, customConfig = {}) {
   if (!appwriteSdk || !appwriteSdk.Client) {
@@ -31,6 +32,8 @@ export function createBrowserAppwriteClient(appwriteSdk, customConfig = {}) {
   } = appwriteSdk;
 
   const cfg = { ...APPWRITE_PUBLIC_CONFIG, ...customConfig };
+  const flags = { ...DECISION_FLAGS, ...(customConfig.flags || {}) };
+
   const client = new Client()
     .setEndpoint(cfg.endpoint)
     .setProject(cfg.projectId);
@@ -48,6 +51,10 @@ export function createBrowserAppwriteClient(appwriteSdk, customConfig = {}) {
       jwtString = jwtObj?.jwt || '';
     } catch {
       throw new Error('يتطلب هذا الإجراء تسجيل الدخول أولاً');
+    }
+
+    if (!jwtString) {
+      throw new Error('تعذر الحصول على جلسة JWT صالحة');
     }
 
     const execution = await functions.createExecution({
@@ -85,38 +92,74 @@ export function createBrowserAppwriteClient(appwriteSdk, customConfig = {}) {
         ? STORAGE_SPEC.maxAvatarSizeBytes
         : STORAGE_SPEC.maxImageSizeBytes;
 
-    if (file.size > maxBytes) {
-      throw new Error(`حجم الملف يتجاوز الحد الأقصى المسموح به (${Math.round(maxBytes / (1024 * 1024))} MB)`);
+    if (file.size <= 0 || file.size > maxBytes) {
+      throw new Error(`حجم الملف غير صالح أو يتجاوز الحد الأقصى (${Math.round(maxBytes / (1024 * 1024))} MB)`);
     }
   }
 
-  async function uploadMediaFile(file, ownerId, { mediaKind = 'image', visibility = 'social' } = {}) {
-    validateClientFileBeforeUpload(file, mediaKind);
-    if (!ownerId) throw new Error('معرف المالك مطلوب لرفع الملف');
-    if (!Permission || !Role || !ID) {
-      throw new Error('كائنات Permission/Role/ID مطلوبة لتعيين صلاحيات الملف');
+  function buildBrowserFilePermissions(ownerId, visibility = 'private', peerId = '') {
+    if (!ownerId || typeof ownerId !== 'string') {
+      throw new Error('معرف المالك مطلوب لتحديد صلاحيات الملف');
+    }
+    if (!Permission || !Role) {
+      throw new Error('كائنات Permission وRole مطلوبة لتعيين صلاحيات الملف');
     }
 
-    const readRole = visibility === 'private'
-      ? Role.user(ownerId)
-      : visibility === 'match'
-        ? Role.users()
-        : Role.users();
+    if (visibility === 'private' || visibility === 'match_media') {
+      return [
+        Permission.read(Role.user(ownerId)),
+        Permission.delete(Role.user(ownerId))
+      ];
+    }
+
+    if (visibility === 'direct_message') {
+      if (!peerId || peerId === ownerId) {
+        throw new Error('يجب تحديد معرف مستلم مختلف لمرفق الرسالة الخاصة');
+      }
+      return [
+        Permission.read(Role.user(ownerId)),
+        Permission.read(Role.user(peerId)),
+        Permission.delete(Role.user(ownerId))
+      ];
+    }
+
+    if (visibility === 'social') {
+      const readRole = flags.SOCIAL_READ_VISIBILITY === 'public_any' ? Role.any() : Role.users();
+      return [
+        Permission.read(readRole),
+        Permission.delete(Role.user(ownerId))
+      ];
+    }
+
+    throw new Error(`سياسة خصوصية غير مدعومة للملف: ${visibility}`);
+  }
+
+  async function uploadMediaFile(
+    file,
+    ownerId,
+    { mediaKind = 'image', visibility = 'private', peerId = '' } = {}
+  ) {
+    validateClientFileBeforeUpload(file, mediaKind);
+    if (!ID) throw new Error('كائن ID مطلوب لإنشاء معرف فريد للملف');
+
+    const permissions = buildBrowserFilePermissions(ownerId, visibility, peerId);
 
     return storage.createFile({
       bucketId: cfg.storageBucketId,
       fileId: ID.unique(),
       file,
-      permissions: [
-        Permission.read(readRole),
-        Permission.delete(Role.user(ownerId))
-      ]
+      permissions
     });
   }
 
-  /**
-   * الاستعلام المباشر عن القصص النشطة فقط (غير المنتهية)
-   */
+  async function deleteOwnedFile(fileId) {
+    if (!fileId) throw new Error('معرف الملف مطلوب للحذف');
+    return storage.deleteFile({
+      bucketId: cfg.storageBucketId,
+      fileId
+    });
+  }
+
   async function listActiveStories(limit = 60) {
     const nowIso = new Date().toISOString();
     return tablesDB.listRows({
@@ -130,9 +173,6 @@ export function createBrowserAppwriteClient(appwriteSdk, customConfig = {}) {
     });
   }
 
-  /**
-   * الاشتراك بالزمن الحقيقي (Realtime) لصفوف الإشعارات أو الرسائل (مفلتر تلقائياً بصلاحيات الصف)
-   */
   function subscribeTableRows(tableId, callback) {
     if (!realtime || !Channel) {
       throw new Error('ميزة Realtime غير متوفرة في نسخة Appwrite Browser SDK المحملة');
@@ -141,16 +181,37 @@ export function createBrowserAppwriteClient(appwriteSdk, customConfig = {}) {
     return realtime.subscribe(channel, callback);
   }
 
+  async function ping() {
+    const startedAt = Date.now();
+    if (typeof client.ping === 'function') {
+      const response = await client.ping();
+      return {
+        ok: true,
+        latencyMs: Date.now() - startedAt,
+        endpoint: cfg.endpoint,
+        projectId: cfg.projectId,
+        databaseId: cfg.databaseId,
+        storageBucketId: cfg.storageBucketId,
+        response
+      };
+    }
+    throw new Error('دالة client.ping() غير متوفرة في نسخة Appwrite Browser SDK المحملة');
+  }
+
   return {
     config: cfg,
+    flags,
     client,
     account,
     tablesDB,
     storage,
     functions,
     realtime,
+    ping,
     callSecureFunction,
+    buildBrowserFilePermissions,
     uploadMediaFile,
+    deleteOwnedFile,
     listActiveStories,
     subscribeTableRows,
     api: {
