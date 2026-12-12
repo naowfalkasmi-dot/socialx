@@ -156,8 +156,14 @@ export async function validateExportAgainstAppwrite({
     }
 
     const rowIds = new Set();
+    const targetKeyNames = new Set(relationships
+      .filter((relation) => relation.targetTable === tableId)
+      .map((relation) => relation.targetKey));
+    targetKeyNames.add('$id');
     const tableKeys = new Map([['$id', rowIds]]);
-    for (const column of target.columns) tableKeys.set(column.key, new Set());
+    for (const key of targetKeyNames) {
+      if (key !== '$id' && target.columns.some((column) => column.key === key)) tableKeys.set(key, new Set());
+    }
     const uniqueValues = new Map();
     for (const index of target.indexes || []) {
       if (String(index.type).toLowerCase().includes('unique')) {
@@ -191,9 +197,13 @@ export async function validateExportAgainstAppwrite({
         rowIds.add(row.id);
       }
 
-      for (const column of target.columns) {
-        const value = row[column.key];
-        if (value !== null && value !== undefined) tableKeys.get(column.key).add(value);
+      for (const [key, values] of tableKeys) {
+        if (key === '$id') continue;
+        const value = row[key];
+        if (value !== null && value !== undefined) values.add(value);
+      }
+      if (tableId === 'hidden_items' && !['post', 'comment'].includes(row.target_type)) {
+        addIssue(issues, tableId, rowCount, 'target_type', 'unsupported_reference_target_type');
       }
       for (const relation of relationships) {
         if (relation.sourceTable !== tableId) continue;
