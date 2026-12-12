@@ -10,12 +10,13 @@
     "lint": "node scripts/check-all.js",
     "check": "node scripts/check-all.js",
     "sync-functions": "node scripts/sync-appwrite-functions.js",
-    "test": "node --test tests/verify-schema-and-security.test.js tests/shadow-integration.test.js tests/appwrite-auth-and-paths.test.js tests/supabase-source-audit.test.js tests/supabase-data-export.test.js tests/verify-supabase-export.test.js tests/validate-supabase-appwrite-mapping.test.js",
+    "test": "node --test tests/verify-schema-and-security.test.js tests/shadow-integration.test.js tests/appwrite-auth-and-paths.test.js tests/supabase-source-audit.test.js tests/supabase-data-export.test.js tests/verify-supabase-export.test.js tests/validate-supabase-appwrite-mapping.test.js tests/supabase-storage-inventory.test.js",
     "dry-run": "node setup-appwrite-schema.js",
     "source-audit": "node scripts/supabase-source-audit.js",
     "export-supabase": "node scripts/supabase-data-export.js",
     "verify-export": "node scripts/verify-supabase-export.js",
-    "validate-mapping": "node scripts/validate-supabase-appwrite-mapping.js"
+    "validate-mapping": "node scripts/validate-supabase-appwrite-mapping.js",
+    "storage-audit": "node scripts/supabase-storage-inventory.js"
   },
   "dependencies": {
     "express": "^5.3.0",
