@@ -35,7 +35,14 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-function compareIds(left, right) {\n  if (typeof left === 'number' && typeof right === 'number') return left - right;\n  const a = String(left);\n  const b = String(right);\n  return a < b ? -1 : a > b ? 1 : 0;\n}\n\nasync function exists(filePath) {
+function compareIds(left, right) {
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  const a = String(left);
+  const b = String(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+async function exists(filePath) {
   return fs.access(filePath).then(() => true).catch(() => false);
 }
 
@@ -191,10 +198,21 @@ export async function exportSupabaseTables({
       if (!Array.isArray(rows)) throw new Error(`Unexpected response shape for table ${table}.`);
       if (rows.length === 0) break;
 
+      let lastId = state.lastId ?? null;
+      for (const row of rows) {
+        if (!Object.hasOwn(row, 'id') || row.id === null || row.id === undefined) {
+          throw new Error(`Missing stable id in exported row from ${table}; partial file retained.`);
+        }
+        if (lastId !== null && compareIds(row.id, lastId) <= 0) {
+          throw new Error(`Non-unique or non-ascending id order in ${table}; refusing to finalize an unsafe export.`);
+        }
+        lastId = row.id;
+      }
       const block = rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
       await fs.appendFile(partialPath, block, { encoding: 'utf8', mode: 0o600 });
       state.offset += rows.length;
       state.byteOffset += Buffer.byteLength(block, 'utf8');
+      state.lastId = lastId;
       if (state.offset > expectedTotal) {
         throw new Error(`Export exceeded exact source count for ${table}; partial file retained.`);
       }
