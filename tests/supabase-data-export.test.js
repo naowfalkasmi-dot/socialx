@@ -26,19 +26,16 @@ function createMockFetch({ total = 2, pageRows = null, failOnOffset = null, omit
       ]));
       return response({ json: { definitions } });
     }
-    if (options.method === 'HEAD') {
-      return response({ rows: [], contentRange: `0-0/${total}` });
-    }
-    const range = options.headers.Range;
-    const start = Number(range.split('-')[0]);
+    if (options.method === 'HEAD') return response({ rows: [], contentRange: \`0-0/\${total}\` });
+    const start = Number(options.headers.Range.split('-')[0]);
     if (failOnOffset === start) throw new Error('simulated network interruption');
     const rows = pageRows ? pageRows(start) : start === 0 ? [{ id: 'a', user_id: 'u1' }, { id: 'b', user_id: 'u2' }] : [];
-    return response({ rows, contentRange: `0-${Math.max(0, total - 1)}/${total}` });
+    return response({ rows, contentRange: \`0-\${Math.max(0, total - 1)}/\${total}\` });
   };
   return { fetchImpl, calls };
 }
 
-test('export requires explicit credentials and never calls network without them', async () => {
+test('export requires credentials and never calls network without them', async () => {
   await assert.rejects(
     () => exportSupabaseTables({ env: {}, fetchImpl: async () => { throw new Error('must not call'); } }),
     /Missing SUPABASE_SERVICE_ROLE_KEY/
@@ -56,7 +53,7 @@ test('export preflights schema and exact counts, paginates and uses only GET/HEA
     assert.equal(result.status, 'complete');
     assert.equal(result.tables.length, 16);
     const rows = await fs.readFile(path.join(outputDir, 'profiles.ndjson'), 'utf8');
-    assert.equal(rows.trim().split('\\n').length, 2);
+    assert.equal(rows.trim().split('\n').length, 2);
     const manifest = JSON.parse(await fs.readFile(path.join(outputDir, 'manifest.json'), 'utf8'));
     assert.equal(manifest.writesPerformed, 0);
     assert.equal(manifest.tables[0].exportedRows, 2);
@@ -89,9 +86,7 @@ test('export resumes from a verified byte checkpoint and truncates uncheckpointe
   const first = createMockFetch({
     total: 4,
     failOnOffset: 2,
-    pageRows: (start) => start === 0
-      ? [{ id: 'a' }, { id: 'b' }]
-      : [{ id: 'c' }, { id: 'd' }]
+    pageRows: (start) => start === 0 ? [{ id: 'a' }, { id: 'b' }] : [{ id: 'c' }, { id: 'd' }]
   });
   try {
     const interrupted = await exportSupabaseTables({
@@ -99,19 +94,17 @@ test('export resumes from a verified byte checkpoint and truncates uncheckpointe
     });
     assert.equal(interrupted.status, 'interrupted');
     const partial = path.join(outputDir, 'profiles.ndjson.part');
-    await fs.appendFile(partial, '{"uncheckpointed":true}\\n');
+    await fs.appendFile(partial, '{"uncheckpointed":true}\n');
 
     const resumed = createMockFetch({
       total: 4,
-      pageRows: (start) => start === 0
-        ? [{ id: 'a' }, { id: 'b' }]
-        : [{ id: 'c' }, { id: 'd' }]
+      pageRows: (start) => start === 0 ? [{ id: 'a' }, { id: 'b' }] : [{ id: 'c' }, { id: 'd' }]
     });
     const result = await exportSupabaseTables({
       env, fetchImpl: resumed.fetchImpl, outputDir, pageSize: 2, write: () => {}
     });
     assert.equal(result.status, 'complete');
-    const rows = (await fs.readFile(path.join(outputDir, 'profiles.ndjson'), 'utf8')).trim().split('\\n');
+    const rows = (await fs.readFile(path.join(outputDir, 'profiles.ndjson'), 'utf8')).trim().split('\n');
     assert.deepEqual(rows.map((line) => JSON.parse(line).id), ['a', 'b', 'c', 'd']);
   } finally {
     await fs.rm(outputDir, { recursive: true, force: true });
