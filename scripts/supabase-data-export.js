@@ -40,7 +40,7 @@ async function sha256File(filePath) {
 export async function exportSupabaseTables({
   env = process.env,
   fetchImpl = globalThis.fetch,
-  outputDir = path.resolve(process.cwd(), '..', 'socialx-migration-export'),
+  outputDir = path.resolve(env.SX_EXPORT_DIR || path.resolve(process.cwd(), '..', 'socialx-migration-export')),
   pageSize = PAGE_SIZE,
   write = (value) => console.log(value)
 } = {}) {
@@ -97,7 +97,7 @@ export async function exportSupabaseTables({
     if (state.complete && await fs.access(finalPath).then(() => true).catch(() => false)) {
       manifest.tables.push({
         table, status: 'already_complete', exportedRows: state.offset,
-        sha256: await sha256File(finalPath)
+        sha256: await sha256File(finalPath),\n      sourceColumns: sourceSchema[table].columns
       });
       continue;
     }
