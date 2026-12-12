@@ -103,7 +103,7 @@ export async function validateExportAgainstAppwrite({
     if (!sourceColumns.has('id')) addIssue(issues, tableId, null, 'id', 'stable_source_id_missing');
     for (const column of target.columns) {
       if (!sourceColumns.has(column.key)) {
-        addIssue(issues, tableId, null, column.key, column.required ? 'required_source_column_missing' : 'optional_source_column_missing');
+        if (column.required) addIssue(issues, tableId, null, column.key, 'required_source_column_missing');
       }
     }
     for (const sourceColumn of sourceColumns) {
