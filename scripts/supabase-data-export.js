@@ -1,12 +1,11 @@
 /**
- * SocialX read-only data exporter for Supabase -> Appwrite migration.
- * Explicit --export required. Never writes to either cloud service.
- * Exports table rows to private local NDJSON files with resumable checkpoints.
+ * SocialX read-only Supabase table exporter.
+ * Exports only after schema + exact-count preflight; never writes to either cloud.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { TABLES } from '../appwrite/config.js';
 
 const TABLE_IDS = Object.freeze(Object.values(TABLES));
@@ -24,17 +23,20 @@ function parseTotal(contentRange) {
   return match && match[1] !== '*' ? Number(match[1]) : null;
 }
 
-function atomicWrite(filePath, content) {
+async function atomicWrite(filePath, content) {
   const temporary = `${filePath}.tmp`;
-  return fs.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600 })
-    .then(() => fs.rename(temporary, filePath));
+  await fs.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600 });
+  await fs.rename(temporary, filePath);
 }
 
 async function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
-  const content = await fs.readFile(filePath);
-  hash.update(content);
+  hash.update(await fs.readFile(filePath));
   return hash.digest('hex');
+}
+
+async function exists(filePath) {
+  return fs.access(filePath).then(() => true).catch(() => false);
 }
 
 export async function exportSupabaseTables({
@@ -53,14 +55,47 @@ export async function exportSupabaseTables({
   }
 
   const resolvedOutput = path.resolve(outputDir);
+  const relativeOutput = path.relative(process.cwd(), resolvedOutput);
+  if (!relativeOutput || (!relativeOutput.startsWith('..') && !path.isAbsolute(relativeOutput))) {
+    throw new Error('Export directory must be outside the project folder to prevent accidental Git commits.');
+  }
+
+  // Preflight all tables before creating output files or exporting any row.
+  const schemaResponse = await fetchImpl(new URL('/rest/v1/', baseUrl), {
+    method: 'GET',
+    headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}`, Accept: 'application/openapi+json' }
+  });
+  if (!schemaResponse.ok) throw new Error(`Could not inspect source schema (HTTP ${schemaResponse.status}).`);
+  const schemaPayload = await schemaResponse.json();
+  const definitions = schemaPayload.definitions || schemaPayload.components?.schemas || {};
+  const sourceSchema = {};
+
+  for (const table of TABLE_IDS) {
+    const properties = definitions[table]?.properties;
+    if (!properties || !Object.hasOwn(properties, 'id')) {
+      throw new Error(`Safe export stopped before writing data: table ${table} has no visible id column for stable ordering.`);
+    }
+    const countResponse = await fetchImpl(
+      new URL(`/rest/v1/${encodeURIComponent(table)}?select=id`, baseUrl),
+      {
+        method: 'HEAD',
+        headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}`, Prefer: 'count=exact', Range: '0-0' }
+      }
+    );
+    if (!countResponse.ok) throw new Error(`Could not verify source count for ${table} (HTTP ${countResponse.status}).`);
+    const expectedTotal = parseTotal(countResponse.headers.get('content-range'));
+    if (expectedTotal === null) throw new Error(`Exact source count unavailable for ${table}; refusing an unverified export.`);
+    sourceSchema[table] = { columns: Object.keys(properties), expectedTotal };
+  }
+
   await fs.mkdir(resolvedOutput, { recursive: true, mode: 0o700 });
   await fs.chmod(resolvedOutput, 0o700);
 
   const checkpointPath = path.join(resolvedOutput, 'checkpoint.json');
-  let checkpoint = { version: 1, source: new URL(baseUrl).host, tables: {} };
+  let checkpoint = { version: 2, source: new URL(baseUrl).host, tables: {} };
   try {
     checkpoint = JSON.parse(await fs.readFile(checkpointPath, 'utf8'));
-    if (checkpoint.version !== 1 || checkpoint.source !== new URL(baseUrl).host) {
+    if (checkpoint.version !== 2 || checkpoint.source !== new URL(baseUrl).host) {
       throw new Error('Checkpoint source/version mismatch. Use a new export directory.');
     }
   } catch (error) {
@@ -68,7 +103,7 @@ export async function exportSupabaseTables({
   }
 
   const manifest = {
-    version: 1,
+    version: 2,
     mode: 'read-only-table-export',
     source: new URL(baseUrl).host,
     generatedAt: new Date().toISOString(),
@@ -76,88 +111,107 @@ export async function exportSupabaseTables({
     tables: [],
     warnings: [
       'Pause application writes during export to avoid offset-pagination drift.',
-      'Auth users, passwords, and Storage objects are not included in this export.',
+      'Auth users, password hashes, and Storage objects are not included.',
       'Treat all output as sensitive personal data; keep it outside Git and encrypted at rest.'
     ],
     writesPerformed: 0
   };
 
-  const headers = {
-    apikey: apiKey,
-    Authorization: `Bearer ${apiKey}`,
-    Prefer: 'count=exact',
-    'Content-Type': 'application/json'
-  };
-
   for (const table of TABLE_IDS) {
     const finalPath = path.join(resolvedOutput, `${table}.ndjson`);
     const partialPath = `${finalPath}.part`;
-    let state = checkpoint.tables[table] || { offset: 0, expectedTotal: null, complete: false };
+    const state = checkpoint.tables[table] || {
+      offset: 0, byteOffset: 0, expectedTotal: null, complete: false
+    };
+    const expectedTotal = sourceSchema[table].expectedTotal;
 
-    if (state.complete && await fs.access(finalPath).then(() => true).catch(() => false)) {
+    if (state.expectedTotal !== null && state.expectedTotal !== expectedTotal) {
+      throw new Error(`Source row count changed for ${table} since checkpoint; use a fresh export directory.`);
+    }
+    state.expectedTotal = expectedTotal;
+
+    if (state.complete && await exists(finalPath)) {
       manifest.tables.push({
-        table, status: 'already_complete', exportedRows: state.offset,
-        sha256: await sha256File(finalPath),\n      sourceColumns: sourceSchema[table].columns
+        table, status: 'complete', exportedRows: state.offset,
+        expectedRows: expectedTotal,
+        sha256: await sha256File(finalPath),
+        sourceColumns: sourceSchema[table].columns
       });
       continue;
     }
 
     if (state.offset === 0) {
+      state.byteOffset = 0;
       await fs.writeFile(partialPath, '', { mode: 0o600 });
       await fs.chmod(partialPath, 0o600);
-    } else if (!await fs.access(partialPath).then(() => true).catch(() => false)) {
-      throw new Error(`Missing partial export for ${table}; refusing unsafe resume.`);
+    } else {
+      if (!await exists(partialPath)) {
+        throw new Error(`Missing partial export for ${table}; refusing unsafe resume.`);
+      }
+      if (!Number.isSafeInteger(state.byteOffset) || state.byteOffset < 0) {
+        throw new Error(`Checkpoint for ${table} lacks a safe byte offset; use a fresh export directory.`);
+      }
+      const partialStat = await fs.stat(partialPath);
+      if (partialStat.size < state.byteOffset) {
+        throw new Error(`Partial export for ${table} is shorter than its checkpoint; refusing unsafe resume.`);
+      }
+      // Remove bytes appended immediately before an interrupted checkpoint write.
+      await fs.truncate(partialPath, state.byteOffset);
     }
 
-    let tableFailed = false;
-    while (true) {
+    let interrupted = false;
+    while (state.offset < expectedTotal) {
       const start = state.offset;
       const end = start + pageSize - 1;
-      const url = new URL(`/rest/v1/${encodeURIComponent(table)}?select=*&order=id.asc`, baseUrl);
+      const url = new URL(
+        `/rest/v1/${encodeURIComponent(table)}?select=*&order=id.asc`,
+        baseUrl
+      );
       let response;
       try {
         response = await fetchImpl(url, {
           method: 'GET',
-          headers: { ...headers, Range: `${start}-${end}` }
+          headers: {
+            apikey: apiKey,
+            Authorization: `Bearer ${apiKey}`,
+            Prefer: 'count=exact',
+            'Content-Type': 'application/json',
+            Range: `${start}-${end}`
+          }
         });
       } catch {
-        tableFailed = true;
+        interrupted = true;
         break;
       }
 
       if (!response.ok) {
-        // Never include response bodies: they can contain user data or infrastructure details.
-        throw new Error(`Export failed for table ${table} (HTTP ${response.status}); partial data retained for review.`);
+        throw new Error(`Export failed for table ${table} (HTTP ${response.status}); partial data retained.`);
       }
-
       const rows = await response.json();
       if (!Array.isArray(rows)) throw new Error(`Unexpected response shape for table ${table}.`);
-      if (state.expectedTotal === null) {
-        state.expectedTotal = parseTotal(response.headers.get('content-range'));
-      }
-      if (rows.length) {
-        const block = rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
-        await fs.appendFile(partialPath, block, { encoding: 'utf8', mode: 0o600 });
-        state.offset += rows.length;
-        await fs.chmod(partialPath, 0o600);
-      }
+      if (rows.length === 0) break;
 
+      const block = rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
+      await fs.appendFile(partialPath, block, { encoding: 'utf8', mode: 0o600 });
+      state.offset += rows.length;
+      state.byteOffset += Buffer.byteLength(block, 'utf8');
+      if (state.offset > expectedTotal) {
+        throw new Error(`Export exceeded exact source count for ${table}; partial file retained.`);
+      }
+      await fs.chmod(partialPath, 0o600);
       checkpoint.tables[table] = state;
       await atomicWrite(checkpointPath, JSON.stringify(checkpoint, null, 2));
-
-      if (rows.length === 0 || rows.length < pageSize ||
-          (state.expectedTotal !== null && state.offset >= state.expectedTotal)) break;
     }
 
-    if (tableFailed) {
+    if (interrupted) {
       manifest.tables.push({ table, status: 'interrupted', exportedRows: state.offset });
       await atomicWrite(path.join(resolvedOutput, 'last-run.json'), JSON.stringify(manifest, null, 2));
       write(JSON.stringify({ table, status: 'interrupted', exportedRows: state.offset, resumeAvailable: true }));
       return { ...manifest, status: 'interrupted' };
     }
 
-    if (state.expectedTotal !== null && state.offset !== state.expectedTotal) {
-      throw new Error(`Count mismatch for ${table}: expected ${state.expectedTotal}, exported ${state.offset}. Partial file retained.`);
+    if (state.offset !== expectedTotal) {
+      throw new Error(`Count mismatch for ${table}: expected ${expectedTotal}, exported ${state.offset}. Partial file retained.`);
     }
 
     await fs.rename(partialPath, finalPath);
@@ -167,11 +221,10 @@ export async function exportSupabaseTables({
     await atomicWrite(checkpointPath, JSON.stringify(checkpoint, null, 2));
 
     manifest.tables.push({
-      table,
-      status: 'complete',
-      exportedRows: state.offset,
-      expectedRows: state.expectedTotal,
-      sha256: await sha256File(finalPath)
+      table, status: 'complete', exportedRows: state.offset,
+      expectedRows: expectedTotal,
+      sha256: await sha256File(finalPath),
+      sourceColumns: sourceSchema[table].columns
     });
     write(JSON.stringify({ table, status: 'complete', exportedRows: state.offset }));
   }
