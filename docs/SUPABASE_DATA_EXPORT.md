@@ -27,7 +27,7 @@ Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
 - يحتفظ السكربت بملف `checkpoint.json` وملفات `.part` عند الانقطاع.
 - إعادة تشغيل الأمر تكمل من آخر صفحة محفوظة.
 - عند اكتمال كل جدول، ينشئ ملف NDJSON وبصمة SHA-256.
-- `manifest.json` يسجل الأعداد والبصمات وحالة الجداول.
+- `manifest.json` يسجل الأعداد والبصمات وحالة الجداول.\n- بعد اكتمال التصدير، تحقق منه محلياً بالأمر: `npm run verify-export -- "..\\socialx-migration-export"` (عدّل المسار إذا غيّرت `SX_EXPORT_DIR`).\n- أداة التحقق تعمل دون اتصال بالشبكة، وتفحص الجداول الـ16، وصحة كل سطر JSON، وعدد الصفوف، وبصمة SHA-256.
 
 ## الحدود المعروفة
 - لا يصدر Auth users أو كلمات المرور أو Storage objects. تصدير `auth.users.encrypted_password` يتطلب مسار قاعدة بيانات موثوقاً/نسخة احتياطية SQL؛ لا تفترض أن Supabase REST API يتيح قراءة مخطط `auth` أو hashes. توضح Supabase أن ترحيل بيانات Auth يتم عبر نسخة احتياطية كاملة أو SQL export/import باستخدام `pg_dump`/`psql`: https://supabase.com/kb/troubleshooting/migrating-auth-users-between-supabase-projects. يجب حماية ملف Auth منفصلاً وعدم تضمينه في مجلد التصدير العام.
