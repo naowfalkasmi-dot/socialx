@@ -11,7 +11,7 @@ test('source audit is metadata-only and performs only HEAD/GET requests', async 
       return { ok: true, status: 200, headers: { get: () => '0-0/7' } };
     }
     if (String(url).includes('/auth/v1/admin/users')) {
-      return { ok: true, status: 200, json: async () => ({ total: 11, users: [] }) };
+      return { ok: true, status: 200, json: async () => ({ total: 11, users: [{ id: 'sample-user' }] }) };
     }
     return { ok: true, status: 200, json: async () => [{ id: 'avatars', name: 'avatars' }] };
   };
