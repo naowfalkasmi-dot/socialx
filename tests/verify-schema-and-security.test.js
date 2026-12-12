@@ -1216,6 +1216,10 @@ test('[Mocked 26] Self-Contained Appwrite Functions & appwrite.json: تغليف 
     assert.equal(/\.\.\/\.\.\//.test(src), false, `${fn.$id} يجب ألا يستورد من خارج مجلده`);
     assert.equal(/APPWRITE_API_KEY\s*=\s*['"]/.test(src), false);
     assert.equal(fs.existsSync(path.join(fnDir, 'shared/sdk/server.js')), true);
+    const functionSdk = fs.readFileSync(path.join(fnDir, 'shared/sdk/server.js'), 'utf8');
+    const canonicalSdk = fs.readFileSync(path.resolve('appwrite/sdk/server.js'), 'utf8');
+    assert.equal(functionSdk, canonicalSdk, `${fn.$id} must use the canonical server SDK helpers`);
+    assert.match(src, /createServerServices\\(\\{ request: req \\}\\)/, `${fn.$id} must pass the Appwrite execution request for its ephemeral key`);
 
     const mod = await import(pathToFileURL(mainPath).href);
     assert.equal(typeof mod.handle, 'function');
