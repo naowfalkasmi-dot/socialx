@@ -65,3 +65,53 @@ test('auth.js never bypasses the one-time recovery secret with updateUser', () =
   assert.match(authSource, /استعادة كلمة السر الآمنة غير متوفرة/);
   assert.doesNotMatch(authSource, /updateUser\(\s*\{\s*password\s*:\s*password\s*\}\s*\)/);
 });
+
+test('auth.js selects the Appwrite bridge before any Supabase fallback', () => {
+  let bridgeCalls = 0;
+  let supabaseCalls = 0;
+  const auth = {
+    onAuthStateChange() {},
+    getSession() { return Promise.resolve({ data: { session: null } }); },
+    signOut() { return Promise.resolve({ error: null }); }
+  };
+  const document = {
+    body: { append() {} },
+    createElement() {
+      return {
+        style: {},
+        classList: { toggle() {}, add() {}, remove() {} },
+        setAttribute() {},
+        querySelector() { return { textContent: '' }; },
+        append() {},
+        remove() {}
+      };
+    },
+    getElementById() { return null; },
+    querySelector() { return null; }
+  };
+  const window = {
+    Appwrite: {},
+    SocialXAppwriteBridge: {
+      createAppwriteSupabaseBridge() {
+        bridgeCalls++;
+        return { auth };
+      }
+    },
+    supabase: {
+      createClient() {
+        supabaseCalls++;
+        return { auth };
+      }
+    }
+  };
+  vm.runInNewContext(authSource, {
+    window,
+    document,
+    console: { error() {}, warn() {} },
+    URLSearchParams,
+    location: { search: '', origin: 'https://example.test', pathname: '/' }
+  });
+  assert.equal(bridgeCalls, 1);
+  assert.equal(supabaseCalls, 0);
+  assert.equal(window.sb.auth, auth);
+});
