@@ -28,7 +28,7 @@
 | `email` | `email` | تحويل البريد إلى صيغة معيارية مع التحقق من عدم وجود تكرار. |
 | `raw_user_meta_data.username` أو `profiles.username` | `name` | اسم المستخدم الظاهر في حساب Appwrite. |
 | `email_confirmed_at` | `emailVerification` | يُضبط إلى `true` إذا كان البريد مؤكداً مسبقاً في Supabase. |
-| `encrypted_password` (`$2a$/$2b$`) | عبر `users.createBcryptUser({ userId, email, password, name })` | تدعم Appwrite استيراد تجزئات **bcrypt** مباشرة عبر Server SDK! أما إذا تعذر تصدير العمود أو استُخدمت خوارزمية غير متوافقة، فيُنشأ الحساب بكلمة مرور عشوائية طويلة مع إطلاق تنبيه/رابط استعادة كلمة السر (`createRecovery`) للمستخدم عند أول دخول. |
+| `encrypted_password` | لدى Appwrite endpoint رسمي لإنشاء مستخدم بكلمة مرور bcrypt (`POST /users/bcrypt`)، وتذكر Supabase أن hashes كلمات المرور مخزنة عادةً بخوارزمية bcrypt. هذا يجعل المسار واعداً، لكنه لا يثبت توافق كل صيغة hash أو إعداداتها؛ يجب فحص صيغة hashes الفعلية واختبار حسابات تجريبية مع الحفاظ على `userId` قبل اعتماد الاستيراد. عند عدم التوافق نستخدم إعادة تعيين كلمة المرور بدلاً من تحويل hash بالتخمين. |
 
 ### المرحلة ج: ترحيل الجداول الـ 16 إلى `TablesDB` مع الصلاحيات والعلاقات
 
@@ -96,3 +96,10 @@
 - Appwrite exposes a dedicated `Create user with bcrypt password` endpoint in its Users API: https://appwrite.io/docs/references/cloud/server-nodejs/users
 - Appwrite's Supabase migration wizard has documented limitations: OAuth users are not migrated and Functions require manual migration. PostgreSQL-specific features may also need redesign: https://appwrite.io/docs/advanced/migrations/supabase
 - لا تعتمد على هذه المراجع وحدها لإجراء import للإنتاج؛ يلزم اختبار توافق فعلي لحسابات تجريبية والتحقق من email verification وMFA والهوية والجلسات.
+
+
+## مراجع رسمية وحدود التوافق
+- Supabase: تخزين password hashes في `auth.users.encrypted_password` باستخدام bcrypt: https://supabase.com/docs/guides/auth/password-security
+- Appwrite: واجهة Users API تتضمن إنشاء مستخدم بكلمة مرور bcrypt: https://appwrite.io/docs/references/cloud/server-nodejs/users
+- Appwrite: معالج الترحيل من Supabase يذكر أن OAuth users لا يتم ترحيلهم وأن Functions تحتاج نقلاً يدوياً، كما أن بعض ميزات PostgreSQL لا تنتقل مباشرة: https://appwrite.io/docs/advanced/migrations/supabase
+- لا يُعتمد استيراد Auth قبل اختبار توافق hashes فعلياً، وتأكيد البريد وMFA والجلسات ومعرفات المستخدمين على بيئة تجريبية.
