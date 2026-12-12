@@ -30,7 +30,7 @@ Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
 - `manifest.json` يسجل الأعداد والبصمات وحالة الجداول.
 
 ## الحدود المعروفة
-- لا يصدر Auth users أو كلمات المرور أو Storage objects؛ ستحتاج هذه الأجزاء مسارات مستقلة بعد التحقق من APIs الرسمية والصلاحيات.
+- لا يصدر Auth users أو كلمات المرور أو Storage objects. تصدير `auth.users.encrypted_password` يتطلب مسار قاعدة بيانات موثوقاً/نسخة احتياطية SQL؛ لا تفترض أن Supabase REST API يتيح قراءة مخطط `auth` أو hashes. توضح Supabase أن ترحيل بيانات Auth يتم عبر نسخة احتياطية كاملة أو SQL export/import باستخدام `pg_dump`/`psql`: https://supabase.com/kb/troubleshooting/migrating-auth-users-between-supabase-projects. يجب حماية ملف Auth منفصلاً وعدم تضمينه في مجلد التصدير العام.
 - يفترض وجود عمود `id` في جداول المصدر للترتيب الثابت. إذا لم يوجد، يتوقف التصدير بدلاً من إسقاط البيانات.
 - يعتمد على REST pagination؛ لذلك يجب إيقاف الكتابة أثناء العملية ومقارنة العدد المتوقع بعد التصدير.
 - لا تستورد هذه الملفات إلى Appwrite تلقائياً. لا تستخدم `--apply` أو أدوات نشر المخطط كبديل عن التحقق.
