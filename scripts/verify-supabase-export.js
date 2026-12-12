@@ -6,7 +6,7 @@ import { TABLES } from '../appwrite/config.js';
 
 const EXPECTED_TABLES = Object.values(TABLES);
 
-async function sha256File(filePath) {
+function compareIds(left, right) {\n  if (typeof left === 'number' && typeof right === 'number') return left - right;\n  const a = String(left);\n  const b = String(right);\n  return a < b ? -1 : a > b ? 1 : 0;\n}\n\nasync function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
   hash.update(await fs.readFile(filePath));
   return hash.digest('hex');
@@ -29,9 +29,18 @@ export async function verifyExport(outputDir) {
     if (actualHash !== entry.sha256) throw new Error(`SHA-256 mismatch: ${table}`);
     const content = await fs.readFile(filePath, 'utf8');
     const lines = content.split('\n').filter(Boolean);
+    let previousId = null;
     for (let index = 0; index < lines.length; index += 1) {
-      try { JSON.parse(lines[index]); }
+      let row;
+      try { row = JSON.parse(lines[index]); }
       catch { throw new Error(`Invalid NDJSON at ${table}, line ${index + 1}`); }
+      if (!Object.hasOwn(row, 'id') || row.id === null || row.id === undefined) {
+        throw new Error(`Missing stable id at ${table}, line ${index + 1}`);
+      }
+      if (previousId !== null && compareIds(row.id, previousId) <= 0) {
+        throw new Error(`Duplicate or non-ascending id at ${table}, line ${index + 1}`);
+      }
+      previousId = row.id;
     }
     if (lines.length !== entry.exportedRows) throw new Error(`Row count mismatch: ${table}`);
     if (entry.expectedRows !== null && entry.expectedRows !== undefined && lines.length !== entry.expectedRows) {
