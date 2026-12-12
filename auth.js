@@ -22,10 +22,10 @@
     }
   }
 
-  // 2. الاحتياطي (Fallback) الموجه بقصد فقط (عند عدم وجود جسر Appwrite أو تفعيل علم السماح الصريح)
+  // 2. Supabase is never selected implicitly. A deliberate, temporary opt-in is required.
   if (!sb && typeof window !== 'undefined' && window.supabase && typeof window.supabase.createClient === 'function') {
-    if (hasAppwriteBridge && window.SOCIALX_ALLOW_SUPABASE_FALLBACK !== true) {
-      console.warn('Appwrite bridge was present but failed. Supabase fallback is disabled unless SOCIALX_ALLOW_SUPABASE_FALLBACK is true.');
+    if (window.SOCIALX_ALLOW_SUPABASE_FALLBACK !== true) {
+      console.warn('Supabase fallback is disabled. Set SOCIALX_ALLOW_SUPABASE_FALLBACK=true only for an intentional temporary rollback.');
     } else {
       try {
         sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -212,7 +212,7 @@
         if (error) {
           msg.textContent = tr(error.message, error);
         } else if (data && data.user && !data.session) {
-          msg.textContent = 'تم إنشاء الحساب ✅ تحقق من بريدك الإلكتروني لتأكيد الحساب ثم قم بتسجيل الدخول.';
+          msg.textContent = 'تم إنشاء الحساب، لكن تعذر فتح جلسة تلقائياً. ارجع لتسجيل الدخول باستعمال البريد وكلمة السر.';
         } else {
           msg.textContent = '';
         }
