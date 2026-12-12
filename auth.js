@@ -237,10 +237,10 @@
             secret: recoveryParams.secret,
             password: password
           });
-        } else if (sb.auth && typeof sb.auth.updateUser === 'function') {
-          res = await sb.auth.updateUser({ password: password });
         } else {
-          throw new Error('خدمة استعادة كلمة السر غير متوفرة');
+          // Password recovery must always consume the one-time Appwrite recovery secret.
+          // Never fall back to an ordinary authenticated password update here.
+          throw new Error('خدمة استعادة كلمة السر الآمنة غير متوفرة؛ اطلب رابط استعادة جديداً');
         }
 
         if (res && res.error) {
