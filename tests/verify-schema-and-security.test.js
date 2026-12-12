@@ -1502,4 +1502,34 @@ test('[Mocked 29] listAllRows & deleteMatchingRows Security: منع التمري
   assert.equal(bobLeft.length, 5); // صفوف Bob لم تُمس إطلاقاً
 });
 
+test('[Mocked 30] deleteMatchingRows fails closed when the batch ceiling leaves related rows behind', async () => {
+  const deps = createInMemoryAppwriteDeps();
+  for (let i = 1; i <= 25; i++) {
+    await deps.tablesDB.createRow({
+      tableId: TABLES.MATCH_PASSES,
+      rowId: `overflow_${i}`,
+      data: { from_user: 'user_alice', to_user: `target_${i}`, created_at: new Date().toISOString() },
+      permissions: []
+    });
+  }
 
+  await assert.rejects(
+    deleteMatchingRows(
+      deps.tablesDB,
+      deps.databaseId,
+      TABLES.MATCH_PASSES,
+      [appwriteSdk.Query.equal('from_user', 'user_alice')],
+      10,
+      1
+    ),
+    (err) => err.code === 'pagination_limit_exceeded' && err.statusCode === 413
+  );
+
+  const remaining = await listAllRows(
+    deps.tablesDB,
+    deps.databaseId,
+    TABLES.MATCH_PASSES,
+    [appwriteSdk.Query.equal('from_user', 'user_alice')]
+  );
+  assert.equal(remaining.length, 15, 'the helper must report an incomplete cascade instead of claiming success');
+});
