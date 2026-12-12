@@ -14,6 +14,39 @@ import { TABLES } from '../appwrite/config.js';
 const EXPECTED_TABLES = Object.values(TABLES);
 const APPWRITE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
 
+// Cross-table references represented by source IDs (Appwrite rowId) or stable user_id values.
+// Auth identity itself is external and is deliberately not treated as verified by this export.
+export const APPWRITE_RELATIONSHIPS = Object.freeze([
+  { sourceTable: 'posts', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'post_likes', sourceColumn: 'post_id', targetTable: 'posts', targetKey: '$id' },
+  { sourceTable: 'post_likes', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'post_comments', sourceColumn: 'post_id', targetTable: 'posts', targetKey: '$id' },
+  { sourceTable: 'post_comments', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'post_comments', sourceColumn: 'parent_comment_id', targetTable: 'post_comments', targetKey: '$id', nullable: true },
+  { sourceTable: 'follows', sourceColumn: 'follower_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'follows', sourceColumn: 'following_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_profiles', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_likes', sourceColumn: 'from_user', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_likes', sourceColumn: 'to_user', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_passes', sourceColumn: 'from_user', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_passes', sourceColumn: 'to_user', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_blocks', sourceColumn: 'blocker', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_blocks', sourceColumn: 'blocked', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_reports', sourceColumn: 'reporter', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'match_reports', sourceColumn: 'reported', targetTable: 'match_profiles', targetKey: 'user_id' },
+  { sourceTable: 'messages', sourceColumn: 'sender_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'messages', sourceColumn: 'receiver_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'stories', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'user_settings', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'notifications', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'notifications', sourceColumn: 'actor_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'saved_posts', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'saved_posts', sourceColumn: 'post_id', targetTable: 'posts', targetKey: '$id' },
+  { sourceTable: 'hidden_items', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+  { sourceTable: 'hidden_items', sourceColumn: 'target_id', targetTable: 'posts', targetKey: '$id', when: { column: 'target_type', equals: 'post' } },
+  { sourceTable: 'hidden_items', sourceColumn: 'target_id', targetTable: 'post_comments', targetKey: '$id', when: { column: 'target_type', equals: 'comment' } }
+]);
+
 async function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
   for await (const chunk of createReadStream(filePath)) hash.update(chunk);
@@ -64,7 +97,8 @@ function validateValue(value, column) {
 export async function validateExportAgainstAppwrite({
   exportDir,
   schema = SCHEMA_DEFINITIONS,
-  expectedTables = EXPECTED_TABLES
+  expectedTables = EXPECTED_TABLES,
+  relationships = APPWRITE_RELATIONSHIPS
 } = {}) {
   if (!exportDir) throw new Error('An export directory is required.');
   const root = path.resolve(exportDir);
@@ -80,6 +114,8 @@ export async function validateExportAgainstAppwrite({
   const manifestById = new Map(manifest.tables.map((entry) => [entry.table, entry]));
   const issues = [];
   const results = [];
+  const targetKeys = new Map();
+  const pendingReferences = [];
 
   for (const tableId of expectedTables) {
     const target = schemaById.get(tableId);
@@ -120,6 +156,8 @@ export async function validateExportAgainstAppwrite({
     }
 
     const rowIds = new Set();
+    const tableKeys = new Map([['$id', rowIds]]);
+    for (const column of target.columns) tableKeys.set(column.key, new Set());
     const uniqueValues = new Map();
     for (const index of target.indexes || []) {
       if (String(index.type).toLowerCase().includes('unique')) {
@@ -153,6 +191,22 @@ export async function validateExportAgainstAppwrite({
         rowIds.add(row.id);
       }
 
+      if (typeof row.id === 'string' && APPWRITE_ID_PATTERN.test(row.id)) rowIds.add(row.id);
+      for (const column of target.columns) {
+        const value = row[column.key];
+        if (value !== null && value !== undefined) tableKeys.get(column.key).add(value);
+      }
+      for (const relation of relationships) {
+        if (relation.sourceTable !== tableId) continue;
+        if (relation.when && row[relation.when.column] !== relation.when.equals) continue;
+        const value = row[relation.sourceColumn];
+        if ((value === null || value === undefined || value === '') && relation.nullable) continue;
+        pendingReferences.push({
+          table: tableId, line: rowCount, column: relation.sourceColumn,
+          value, targetTable: relation.targetTable, targetKey: relation.targetKey
+        });
+      }
+
       for (const key of Object.keys(row)) {
         if (key !== 'id' && !targetColumns.has(key)) {
           addIssue(issues, tableId, rowCount, key, 'unmapped_row_property');
@@ -178,6 +232,7 @@ export async function validateExportAgainstAppwrite({
     if (rowCount !== entry.exportedRows || rowCount !== entry.expectedRows) {
       addIssue(issues, tableId, null, null, 'export_row_count_mismatch');
     }
+    targetKeys.set(tableId, tableKeys);
     results.push({
       table: tableId,
       rows: rowCount,
@@ -188,6 +243,18 @@ export async function validateExportAgainstAppwrite({
     });
   }
 
+  for (const reference of pendingReferences) {
+    const keys = targetKeys.get(reference.targetTable)?.get(reference.targetKey);
+    if (!keys) {
+      addIssue(issues, reference.table, reference.line, reference.column, 'relationship_target_unavailable');
+    } else if (reference.value === null || reference.value === undefined || reference.value === '' || !keys.has(reference.value)) {
+      addIssue(issues, reference.table, reference.line, reference.column, 'orphan_reference');
+    }
+  }
+
+  for (const result of results) {
+    if (issues.some((issue) => issue.table === result.table)) result.status = 'blocked';
+  }
   const blockedTables = results.filter((result) => result.status !== 'compatible').length;
   return {
     status: issues.length ? 'blocked' : 'compatible',
