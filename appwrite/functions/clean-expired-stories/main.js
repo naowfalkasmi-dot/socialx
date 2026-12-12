@@ -15,7 +15,7 @@ import {
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
-    const deps = customDeps || createServerServices();
+    const deps = customDeps || createServerServices({ request: req });
     const { tablesDB, storage, databaseId, storageBucketId } = deps;
 
     if (!verifyCronExecution(req, deps)) {
