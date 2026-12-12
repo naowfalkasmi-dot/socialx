@@ -16,7 +16,7 @@ function fail(message) {
   throw new Error(message);
 }
 
-function validateInventory(report) {
+export function validateInventory(report) {
   if (!report || typeof report !== 'object' || Array.isArray(report)) fail('Inventory must be a JSON object.');
   if (report.mode !== 'read-only-storage-metadata-inventory') fail('Unsupported inventory mode.');
   if (!Array.isArray(report.buckets)) fail('Inventory buckets must be an array.');
