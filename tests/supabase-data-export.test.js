@@ -80,6 +80,26 @@ test('export stops before writing any rows if a table has no visible id column',
   }
 });
 
+test('export refuses duplicate or non-ascending ids instead of producing a misleading backup', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'socialx-bad-order-'));
+  const { fetchImpl } = createMockFetch({
+    total: 2,
+    pageRows: () => [{ id: 'b' }, { id: 'a' }]
+  });
+  try {
+    await assert.rejects(
+      () => exportSupabaseTables({
+        env: { SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'secret' },
+        fetchImpl, outputDir, pageSize: 2, write: () => {}
+      }),
+      /Non-unique or non-ascending id order/
+    );
+    assert.equal((await fs.readdir(outputDir)).includes('manifest.json'), false);
+  } finally {
+    await fs.rm(outputDir, { recursive: true, force: true });
+  }
+});
+
 test('export resumes from a verified byte checkpoint and truncates uncheckpointed tail bytes', async () => {
   const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'socialx-resume-'));
   const env = { SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'secret' };
