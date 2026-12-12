@@ -1,0 +1,20 @@
+{
+  "name": "socialx",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node scripts/check-all.js",
+    "lint": "node scripts/check-all.js",
+    "check": "node scripts/check-all.js",
+    "sync-functions": "node scripts/sync-appwrite-functions.js",
+    "test": "node --test tests/verify-schema-and-security.test.js tests/shadow-integration.test.js tests/appwrite-auth-and-paths.test.js",
+    "dry-run": "node setup-appwrite-schema.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "node-appwrite": "^32.6.0"
+  }
+}
