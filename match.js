@@ -5,8 +5,32 @@
   let me = null;
   let people = [];
   let current = 0;
+  let savedPhotoUrl = '';
+  let renderSeq = 0;
 
   const $ = id => document.getElementById(id);
+
+  function resolveSecureMatchImage(imgEl, ownerId, photoUrl, onResolved) {
+    const seq = renderSeq;
+    const bucket = sb.storage && typeof sb.storage.from === 'function' ? sb.storage.from('socialx_media') : null;
+    if (bucket && typeof bucket.resolveMatchPhotoUrl === 'function') {
+      imgEl.alt = 'صورة البروفايل';
+      bucket.resolveMatchPhotoUrl(ownerId, photoUrl).then(safeUrl => {
+        if (seq !== renderSeq) return;
+        if (safeUrl) {
+          imgEl.src = safeUrl;
+          if (onResolved) onResolved(true);
+        } else {
+          if (onResolved) onResolved(false);
+        }
+      }).catch(() => {
+        if (seq === renderSeq && onResolved) onResolved(false);
+      });
+      return;
+    }
+    imgEl.src = photoUrl;
+    if (onResolved) onResolved(true);
+  }
 
   const style = document.createElement('style');
   style.textContent = `
@@ -80,8 +104,11 @@
           placeholder="عرف براسك" maxlength="500"></textarea>
         <input id="datingInterests" class="dating-field"
           placeholder="الاهتمامات: سفر، رياضة، موسيقى">
+        <label for="datingPhotoFile" class="hint" style="margin-top:6px;display:block;">صورة البروفايل (رفع صورة من الجهاز)</label>
+        <input id="datingPhotoFile" type="file" accept="image/png,image/jpeg,image/webp" class="dating-field">
+        <img id="datingPhotoPreview" class="preview hidden" style="max-width:100%;max-height:160px;border-radius:12px;margin:8px 0;" alt="معاينة الصورة">
         <input id="datingPhoto" class="dating-field"
-          type="url" placeholder="رابط صورة HTTPS">
+          type="url" placeholder="أو رابط صورة HTTPS (اختياري)">
         <button class="btn" id="datingSave">
           حفظ البروفايل
         </button>
@@ -151,8 +178,39 @@
 
     $('datingSetup').classList.toggle('hidden', !!data);
     $('datingBrowse').classList.toggle('hidden', !data);
+    savedPhotoUrl = (data && data.photo_url) || '';
 
     if (data) loadPeople();
+  }
+
+  const photoFileIn = $('datingPhotoFile');
+  const photoPreview = $('datingPhotoPreview');
+  if (photoFileIn) {
+    photoFileIn.onchange = () => {
+      const f = photoFileIn.files[0];
+      if (!f) {
+        if (photoPreview) photoPreview.classList.add('hidden');
+        return;
+      }
+      if (!/^image\/(jpeg|png|webp)$/.test(f.type)) {
+        msg('خاصها تكون صورة JPG أو PNG أو WEBP');
+        photoFileIn.value = '';
+        return;
+      }
+      if (f.size > 15 * 1024 * 1024) {
+        msg('الصورة كبيرة بزاف (أقصى حد 15 ميغابايت)');
+        photoFileIn.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (photoPreview) {
+          photoPreview.src = reader.result;
+          photoPreview.classList.remove('hidden');
+        }
+      };
+      reader.readAsDataURL(f);
+    };
   }
 
   $('datingSave').onclick = async () => {
@@ -160,7 +218,7 @@
 
     const name = $('datingName').value.trim();
     const age = Number($('datingAge').value);
-    const photo = $('datingPhoto').value.trim();
+    let photo = $('datingPhoto') ? $('datingPhoto').value.trim() : '';
 
     if (name.length < 2 || name.length > 40 ||
         !Number.isInteger(age) || age < 18 || age > 100) {
@@ -168,9 +226,41 @@
       return;
     }
 
+    const prevSavedPhoto = savedPhotoUrl;
+    let uploadedNewPhoto = false;
+    if (photoFileIn && photoFileIn.files && photoFileIn.files[0]) {
+      const f = photoFileIn.files[0];
+      msg('جاري رفع صورة التعارف إلى bucket socialx_media...');
+      try {
+        const path = me + '/dating-' + Date.now() + '.jpg';
+        const up = await sb.storage.from('socialx_media').upload(path, f, {
+          contentType: f.type,
+          visibility: 'match_media'
+        });
+        if (up.error) throw new Error(up.error.message);
+        const pub = sb.storage.from('socialx_media').getPublicUrl(path);
+        photo = pub.data.publicUrl;
+        uploadedNewPhoto = true;
+      } catch (err) {
+        msg('فشل رفع الصورة: ' + (err.message || err));
+        return;
+      }
+    }
+
     if (photo && !/^https:\/\/\S+$/i.test(photo)) {
       msg('رابط الصورة خاصو يبدا بـ https://');
       return;
+    }
+
+    if (photo && sb.storage && typeof sb.storage.from === 'function') {
+      const bucket = sb.storage.from('socialx_media');
+      if (bucket && typeof bucket.verifyOwnership === 'function') {
+        const own = await bucket.verifyOwnership(photo);
+        if (own.error || !own.data || !own.data.owned) {
+          msg((own.error && own.error.message) || 'غير مسموح باستخدام صورة تعارف لا تملكها');
+          return;
+        }
+      }
     }
 
     const { error } = await sb
@@ -191,10 +281,27 @@
       });
 
     if (error) {
+      if (uploadedNewPhoto && photo && sb.storage) {
+        try { await sb.storage.from('socialx_media').remove([photo]); } catch (_) {}
+      }
       msg(error.message);
       return;
     }
 
+    if (prevSavedPhoto && prevSavedPhoto !== photo && sb.storage && typeof sb.storage.from === 'function') {
+      const bucket = sb.storage.from('socialx_media');
+      if (bucket && typeof bucket.verifyOwnership === 'function') {
+        try {
+          const prevOwn = await bucket.verifyOwnership(prevSavedPhoto);
+          if (!prevOwn.error && prevOwn.data && prevOwn.data.owned) {
+            await bucket.remove([prevSavedPhoto]);
+          }
+        } catch (_) { /* قد يكون تم حذفه مسبقاً عبر الخادم */ }
+      }
+    }
+
+    savedPhotoUrl = photo || '';
+    if (photoFileIn) photoFileIn.value = '';
     init();
   };
 
@@ -207,6 +314,7 @@
 
     if (!data) return;
 
+    savedPhotoUrl = data.photo_url || '';
     $('datingName').value = data.display_name;
     $('datingAge').value = data.age;
     $('datingCity').value = data.city || '';
@@ -214,6 +322,17 @@
     $('datingInterests').value =
       (data.interests || []).join(', ');
     $('datingPhoto').value = data.photo_url || '';
+    if (photoFileIn) photoFileIn.value = '';
+    if (photoPreview) {
+      if (data.photo_url) {
+        photoPreview.classList.add('hidden');
+        resolveSecureMatchImage(photoPreview, me, data.photo_url, ok => {
+          photoPreview.classList.toggle('hidden', !ok);
+        });
+      } else {
+        photoPreview.classList.add('hidden');
+      }
+    }
 
     $('datingSetup').classList.remove('hidden');
     $('datingBrowse').classList.add('hidden');
@@ -285,16 +404,19 @@
       return;
     }
 
+    renderSeq++;
     const card = document.createElement('div');
     card.className = 'dating-card socialx-match-card';
 
     if (p.photo_url) {
       const img = document.createElement('img');
       img.className = 'dating-photo';
-      img.src = p.photo_url;
       img.alt = 'صورة البروفايل';
       img.referrerPolicy = 'no-referrer';
       card.append(img);
+      resolveSecureMatchImage(img, p.user_id, p.photo_url, ok => {
+        if (!ok) img.remove();
+      });
     }
 
     const info = document.createElement('div');
@@ -498,6 +620,11 @@
 
   sb.auth.onAuthStateChange((_event, session) => {
     me = session?.user?.id || null;
-    if (!me) page.classList.add('hidden');
+    if (!me) {
+      savedPhotoUrl = '';
+      people = [];
+      current = 0;
+      page.classList.add('hidden');
+    }
   });
 })();

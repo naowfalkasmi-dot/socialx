@@ -111,20 +111,49 @@
     });
   }
 
+  let loadSeq = 0;
+
   async function load() {
     if (!me) return;
-    const st = await sb
+    const seq = ++loadSeq;
+    const reqUser = me;
+    const stPromise = sb
       .from('stories')
       .select('id,user_id,media_url,kind,caption,created_at')
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: true })
       .limit(300);
+
+    let blkPromise = Promise.resolve({ data: [], error: null });
+    try {
+      const blkBuilder = sb.from('match_blocks').select('blocker,blocked');
+      blkPromise = typeof blkBuilder.or === 'function'
+        ? blkBuilder.or('blocker.eq.' + reqUser + ',blocked.eq.' + reqUser)
+        : blkBuilder;
+    } catch (_e) { /* ignore */ }
+
+    const [st, blk] = await Promise.all([
+      stPromise,
+      Promise.resolve(blkPromise).catch(() => ({ data: [], error: null }))
+    ]);
+    if (seq !== loadSeq || me !== reqUser) return;
     if (st.error) { console.error('stories', st.error.message); paintBar(); return; }
-    const rows = (st.data || []).filter((r) => isHttps(r.media_url));
-    const ids = Array.from(new Set(rows.map((r) => r.user_id).concat([me])));
+
+    const blockedUsers = new Set();
+    if (blk && !blk.error && Array.isArray(blk.data)) {
+      blk.data.forEach((b) => {
+        if (!b) return;
+        if (b.blocker === reqUser && b.blocked) blockedUsers.add(b.blocked);
+        if (b.blocked === reqUser && b.blocker) blockedUsers.add(b.blocker);
+      });
+    }
+
+    const rows = (st.data || []).filter((r) => isHttps(r.media_url) && !blockedUsers.has(r.user_id));
+    const ids = Array.from(new Set(rows.map((r) => r.user_id).concat([reqUser])));
     const pr = await sb.from('profiles').select('id,username,avatar_url').in('id', ids);
+    if (seq !== loadSeq || me !== reqUser) return;
     const info = new Map((pr.data || []).map((p) => [p.id, p]));
-    const meInfo = info.get(me);
+    const meInfo = info.get(reqUser);
     window.__sxMyAvatar = meInfo && isHttps(meInfo.avatar_url) ? meInfo.avatar_url : '';
 
     const by = new Map();
@@ -306,7 +335,10 @@
   function setUser(id) {
     if (id === me) return;
     me = id;
-    if (!me) { groups = []; bar.style.display = 'none'; if (viewer) closeViewer(); return; }
+    loadSeq++;
+    groups = [];
+    if (typeof window !== 'undefined') window.__sxMyAvatar = '';
+    if (!me) { bar.style.display = 'none'; if (viewer) closeViewer(); return; }
     load();
   }
   sb.auth.onAuthStateChange((_e, s) => {

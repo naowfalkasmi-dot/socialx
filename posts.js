@@ -2,25 +2,141 @@
   const sb = window.sb;
   let me = null;
   const names = {};
+  // Legacy localStorage keys are intentionally preserved temporarily without deletion or automatic migration.
   const SAVED_KEY = 'socialx-saved-posts';
+  const HIDE_KEY = 'socialx-hidden';
+  const SAVED_CACHE_PREFIX = 'socialx-saved-cache-';
+  const HIDE_CACHE_PREFIX = 'socialx-hidden-cache-';
   const openComments = new Set();
+  const savingInFlight = new Set();
+  const hidingInFlight = new Set();
+  let savedIds = new Set();
+  let hiddenSet = new Set();
+  let loadSeq = 0;
+  let syncWarning = '';
 
-  const getSaved = () => {
-    try { return new Set(JSON.parse(localStorage.getItem(SAVED_KEY)) || []); } catch (e) { return new Set(); }
+  const readUserCache = (prefix, uid) => {
+    if (!uid) return new Set();
+    try {
+      const raw = JSON.parse(localStorage.getItem(prefix + uid) || '[]');
+      return new Set(Array.isArray(raw) ? raw.map((x) => String(x)) : []);
+    } catch (e) {
+      return new Set();
+    }
   };
-  const putSaved = (set) => {
-    try { localStorage.setItem(SAVED_KEY, JSON.stringify(Array.from(set))); } catch (e) { /* ignore */ }
+
+  const writeUserCache = (prefix, uid, set) => {
+    if (!uid) return;
+    try {
+      localStorage.setItem(prefix + uid, JSON.stringify(Array.from(set)));
+    } catch (e) { /* ignore */ }
   };
+
+  const getSaved = () => savedIds;
+  const getHidden = () => hiddenSet;
+
+  function renderSyncWarning() {
+    if (typeof document === 'undefined') return;
+    let banner = document.getElementById('sxPostsSyncAlert');
+    const feedEl = document.getElementById('feed');
+    if (!syncWarning) {
+      if (banner) banner.classList.add('hidden');
+      return;
+    }
+    if (!banner && feedEl && typeof feedEl.before === 'function') {
+      banner = el('div', 'panel pad');
+      banner.id = 'sxPostsSyncAlert';
+      banner.setAttribute('role', 'status');
+      banner.style.cssText = 'border-color:#ff6b81;color:#ffd4dc;display:flex;justify-content:space-between;align-items:center;gap:10px';
+      const msgNode = el('span', '', '');
+      msgNode.id = 'sxPostsSyncAlertText';
+      const retryBtn = el('button', 'ghost', 'إعادة المحاولة');
+      retryBtn.onclick = () => load();
+      banner.append(msgNode, retryBtn);
+      feedEl.before(banner);
+    }
+    if (banner) {
+      banner.classList.remove('hidden');
+      const msgNode = document.getElementById('sxPostsSyncAlertText');
+      if (msgNode) msgNode.textContent = syncWarning;
+      else banner.textContent = syncWarning;
+    }
+  }
+
+  function resetUserSessionState(nextUserId) {
+    me = nextUserId || null;
+    Object.keys(names).forEach((k) => delete names[k]);
+    openComments.clear();
+    savingInFlight.clear();
+    hidingInFlight.clear();
+    syncWarning = '';
+    state.posts = [];
+    if (me) {
+      savedIds = readUserCache(SAVED_CACHE_PREFIX, me);
+      hiddenSet = readUserCache(HIDE_CACHE_PREFIX, me);
+    } else {
+      savedIds = new Set();
+      hiddenSet = new Set();
+    }
+    renderSyncWarning();
+  }
 
   async function load() {
     if (!me) return;
-    const [p, u] = await Promise.all([
+    const reqUser = me;
+    const reqSeq = ++loadSeq;
+    const [p, u, svRes, hdRes] = await Promise.all([
       sb.from('posts').select('id,user_id,content,image_url,video_url,created_at,edited_at').order('created_at', { ascending: false }).limit(50),
-      sb.from('profiles').select('id,username')
+      sb.from('profiles').select('id,username'),
+      sb.from('saved_posts').select('post_id,user_id').eq('user_id', reqUser),
+      sb.from('hidden_items').select('target_id,target_type,user_id').eq('user_id', reqUser)
     ]);
-    if (p.error) { console.error(p.error); return; }
-    (u.data || []).forEach((x) => { names[x.id] = x.username; });
-    if (names[me]) state.name = names[me];
+    if (reqUser !== me || reqSeq !== loadSeq) return;
+
+    if (p.error) {
+      console.error(p.error);
+      syncWarning = 'تعذر الاتصال بـ Appwrite لتحميل المنشورات: تم الإبقاء على بياناتك المعروضة دون فقدان.';
+      renderSyncWarning();
+      return;
+    }
+
+    ((u && u.data) || []).forEach((x) => { names[x.id] = x.username; });
+    if (names[reqUser]) state.name = names[reqUser];
+
+    const warnings = [];
+    if (svRes && svRes.error) {
+      console.error(svRes.error);
+      warnings.push('المحفوظات');
+    } else {
+      const nextSaved = new Set();
+      ((svRes && svRes.data) || []).forEach((row) => {
+        if ((!row.user_id || row.user_id === reqUser) && row.post_id) {
+          nextSaved.add(String(row.post_id));
+        }
+      });
+      savedIds = nextSaved;
+      writeUserCache(SAVED_CACHE_PREFIX, reqUser, savedIds);
+    }
+
+    if (hdRes && hdRes.error) {
+      console.error(hdRes.error);
+      warnings.push('العناصر المخفية');
+    } else {
+      const nextHidden = new Set();
+      ((hdRes && hdRes.data) || []).forEach((row) => {
+        if ((!row.user_id || row.user_id === reqUser) && row.target_id) {
+          const prefix = row.target_type === 'comment' ? 'c:' : 'p:';
+          nextHidden.add(prefix + String(row.target_id));
+        }
+      });
+      hiddenSet = nextHidden;
+      writeUserCache(HIDE_CACHE_PREFIX, reqUser, hiddenSet);
+    }
+
+    syncWarning = warnings.length
+      ? 'تعذر مزامنة ' + warnings.join(' و') + ' مع Appwrite: تم الإبقاء على بيانات الجلسة دون فقدان.'
+      : '';
+    renderSyncWarning();
 
     const ids = p.data.map((r) => r.id);
     let likes = [];
@@ -30,6 +146,7 @@
         sb.from('post_likes').select('post_id,user_id').in('post_id', ids),
         sb.from('post_comments').select('id,post_id,user_id,body,created_at,edited_at').in('post_id', ids).order('created_at', { ascending: true })
       ]);
+      if (reqUser !== me || reqSeq !== loadSeq) return;
       likes = l.data || [];
       comments = c.data || [];
     }
@@ -38,7 +155,7 @@
     likes.forEach((x) => {
       const k = String(x.post_id);
       likeCount[k] = (likeCount[k] || 0) + 1;
-      if (x.user_id === me) likedByMe.add(k);
+      if (x.user_id === reqUser) likedByMe.add(k);
     });
     const byPost = {};
     comments.forEach((c) => {
@@ -48,7 +165,7 @@
         author: names[c.user_id] || 'مستخدم',
         text: c.body,
         edited: !!c.edited_at,
-        mine: c.user_id === me
+        mine: c.user_id === reqUser
       });
     });
 
@@ -68,7 +185,7 @@
         saved: saved.has(k),
         commentRows: byPost[k] || [],
         comments: [],
-        mine: r.user_id === me
+        mine: r.user_id === reqUser
       };
     });
     render();
@@ -77,14 +194,74 @@
   window.sxReloadPosts = load;
 
   /* ---------- قائمة الإجراءات (بحال فيسبوك) ---------- */
-  const HIDE_KEY = 'socialx-hidden';
-  const getHidden = () => {
-    try { return new Set(JSON.parse(localStorage.getItem(HIDE_KEY)) || []); } catch (e) { return new Set(); }
-  };
+  async function toggleSavePost(p) {
+    if (!me) { alert('خاصك تسجل الدخول أولا'); return; }
+    const actorId = me;
+    const key = String(p.id);
+    if (savingInFlight.has(key)) return;
+
+    const wasSaved = savedIds.has(key) || !!p.saved;
+    savingInFlight.add(key);
+    p.saved = !wasSaved;
+    if (p.saved) savedIds.add(key); else savedIds.delete(key);
+    render();
+
+    try {
+      const r = wasSaved
+        ? await sb.from('saved_posts').delete().eq('post_id', p.id).eq('user_id', actorId)
+        : await sb.from('saved_posts').insert({ post_id: p.id });
+      if (r && r.error) throw r.error;
+      if (me === actorId) {
+        writeUserCache(SAVED_CACHE_PREFIX, actorId, savedIds);
+      }
+    } catch (err) {
+      if (me === actorId) {
+        p.saved = wasSaved;
+        if (wasSaved) savedIds.add(key); else savedIds.delete(key);
+        render();
+      }
+      alert('تعذر تحديث الحفظ عبر Appwrite: ' + (err && err.message ? err.message : String(err)));
+    } finally {
+      savingInFlight.delete(key);
+    }
+  }
+
+  async function hideTarget(targetId, targetType, keepPostKey) {
+    if (!me) { alert('خاصك تسجل الدخول أولا'); return; }
+    const actorId = me;
+    const rawId = String(targetId);
+    const kind = targetType === 'comment' ? 'comment' : 'post';
+    const itemKey = (kind === 'comment' ? 'c:' : 'p:') + rawId;
+    if (hiddenSet.has(itemKey) || hidingInFlight.has(itemKey)) return;
+
+    hidingInFlight.add(itemKey);
+    hiddenSet.add(itemKey);
+    if (keepPostKey) openComments.add(keepPostKey);
+    render();
+
+    try {
+      const r = await sb.from('hidden_items').insert({ target_id: rawId, target_type: kind });
+      if (r && r.error) throw r.error;
+      if (me === actorId) {
+        writeUserCache(HIDE_CACHE_PREFIX, actorId, hiddenSet);
+      }
+    } catch (err) {
+      if (me === actorId) {
+        hiddenSet.delete(itemKey);
+        if (keepPostKey) openComments.add(keepPostKey);
+        render();
+      }
+      alert('تعذر إخفاء العنصر عبر Appwrite: ' + (err && err.message ? err.message : String(err)));
+    } finally {
+      hidingInFlight.delete(itemKey);
+    }
+  }
+
   const hide = (k) => {
-    const h = getHidden();
-    h.add(k);
-    try { localStorage.setItem(HIDE_KEY, JSON.stringify(Array.from(h))); } catch (e) { /* ignore */ }
+    if (typeof k !== 'string') return;
+    if (k.startsWith('c:')) return hideTarget(k.slice(2), 'comment');
+    if (k.startsWith('p:')) return hideTarget(k.slice(2), 'post');
+    return hideTarget(k, 'post');
   };
 
   async function copyText(t) {
@@ -170,13 +347,7 @@
       const openPostMenu = () => {
         const items = [];
         items.push(['📋 نسخ النص', () => copyText(p.text)]);
-        items.push([p.saved ? '★ إلغاء الحفظ' : '☆ حفظ المنشور', () => {
-          p.saved = !p.saved;
-          const sv = getSaved();
-          if (p.saved) sv.add(key); else sv.delete(key);
-          putSaved(sv);
-          render();
-        }]);
+        items.push([p.saved ? '★ إلغاء الحفظ' : '☆ حفظ المنشور', () => { toggleSavePost(p); }]);
         if (p.mine) {
           items.push(['✎ تعديل المنشور', async () => {
             const v = prompt('عدل المنشور', p.text);
@@ -199,11 +370,20 @@
             if (m) sb.storage.from('post-images').remove([decodeURIComponent(m[1])]);
             const mv = (p.video || '').match(/\/post-videos\/(.+)$/);
             if (mv) sb.storage.from('post-videos').remove([decodeURIComponent(mv[1])]);
+            savedIds.delete(key);
+            hiddenSet.delete('p:' + key);
+            if (Array.isArray(p.commentRows)) {
+              p.commentRows.forEach((c) => hiddenSet.delete('c:' + c.id));
+            }
+            if (me) {
+              writeUserCache(SAVED_CACHE_PREFIX, me, savedIds);
+              writeUserCache(HIDE_CACHE_PREFIX, me, hiddenSet);
+            }
             state.posts = state.posts.filter((x) => String(x.id) !== key);
             render();
           }, true]);
         } else {
-          items.push(['🫥 إخفاء من عندي', () => { hide('p:' + key); render(); }]);
+          items.push(['🫥 إخفاء من عندي', () => { hideTarget(p.id, 'post'); }]);
         }
         sheet(items);
       };
@@ -258,11 +438,7 @@
       };
 
       bookmark.onclick = () => {
-        p.saved = !p.saved;
-        const s = getSaved();
-        if (p.saved) s.add(key); else s.delete(key);
-        putSaved(s);
-        render();
+        toggleSavePost(p);
       };
 
       actions.append(like, comment, bookmark);
@@ -324,7 +500,7 @@
             }, true]);
           }
           items.push(['📋 نسخ النص', () => copyText(c.text)]);
-          if (!c.mine) items.push(['🫥 إخفاء من عندي', () => { hide('c:' + c.id); openComments.add(key); render(); }]);
+          if (!c.mine) items.push(['🫥 إخفاء من عندي', () => { hideTarget(c.id, 'comment', key); }]);
           sheet(items);
         };
         const cm = moreButton(openCommentMenu);
@@ -497,6 +673,12 @@
     const label = btn.textContent;
     btn.disabled = true;
     btn.textContent = 'كننشر...';
+    const uploadedAssets = [];
+    const cleanupUploadedAssets = async () => {
+      for (const a of uploadedAssets) {
+        try { await sb.storage.from(a.bucket).remove([a.path]); } catch (_e) { /* ignore */ }
+      }
+    };
     try {
       let imageUrl = null;
       let videoUrl = null;
@@ -505,23 +687,26 @@
         const path = me + '/' + Date.now() + '.jpg';
         const up = await sb.storage.from('post-images').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
         if (up.error) { alert('وقع مشكل فـ رفع الصورة: ' + up.error.message); return; }
+        uploadedAssets.push({ bucket: 'post-images', path });
         imageUrl = sb.storage.from('post-images').getPublicUrl(path).data.publicUrl;
       }
       if (vfile) {
         const ext = vfile.type === 'video/webm' ? 'webm' : vfile.type === 'video/quicktime' ? 'mov' : 'mp4';
         const path = me + '/' + Date.now() + '.' + ext;
         const up = await sb.storage.from('post-videos').upload(path, vfile, { contentType: vfile.type, upsert: false });
-        if (up.error) { alert('وقع مشكل فـ رفع الفيديو: ' + up.error.message); return; }
+        if (up.error) { await cleanupUploadedAssets(); alert('وقع مشكل فـ رفع الفيديو: ' + up.error.message); return; }
+        uploadedAssets.push({ bucket: 'post-videos', path });
         videoUrl = sb.storage.from('post-videos').getPublicUrl(path).data.publicUrl;
       }
       const { error } = await sb.from('posts').insert({ content: text || (videoUrl ? '🎬' : '📷'), image_url: imageUrl, video_url: videoUrl });
-      if (error) { alert('وقع مشكل: ' + error.message); return; }
+      if (error) { await cleanupUploadedAssets(); alert('وقع مشكل: ' + error.message); return; }
       $m('content').value = '';
       resetMedia();
       $m('count').textContent = '0 / 1500';
       $m('modal').classList.add('hidden');
       load();
     } catch (e) {
+      await cleanupUploadedAssets();
       alert('وقع مشكل: ' + e.message);
     } finally {
       publishing = false;
@@ -546,12 +731,18 @@
   };
 
   sb.auth.onAuthStateChange((_e, s) => {
-    me = s ? s.user.id : null;
-    if (me) setTimeout(load, 0);
+    const nextMe = s && s.user ? s.user.id : null;
+    if (nextMe !== me) {
+      resetUserSessionState(nextMe);
+    }
+    if (nextMe) setTimeout(load, 0);
     else { state.posts = []; render(); }
   });
   sb.auth.getSession().then(({ data }) => {
-    me = data.session ? data.session.user.id : null;
-    load();
+    const nextMe = data && data.session && data.session.user ? data.session.user.id : null;
+    if (nextMe !== me) {
+      resetUserSessionState(nextMe);
+    }
+    if (nextMe) load();
   });
 })();

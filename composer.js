@@ -725,6 +725,12 @@
     const label = btn.textContent;
     btn.disabled = true;
     btn.textContent = 'كننشر... ⏳';
+    const uploadedAssets = [];
+    const cleanupUploadedAssets = async () => {
+      for (const a of uploadedAssets) {
+        try { await sb.storage.from(a.bucket).remove([a.path]); } catch (_e) { /* ignore */ }
+      }
+    };
     try {
       let imageUrl = null;
       let videoUrl = null;
@@ -739,6 +745,7 @@
           const path = me + '/story-' + stamp + '.' + ext;
           const up = await sb.storage.from('post-videos').upload(path, f, { contentType: f.type, upsert: false });
           if (up.error) throw new Error('رفع الفيديو: ' + up.error.message);
+          uploadedAssets.push({ bucket: 'post-videos', path });
           mediaUrl = sb.storage.from('post-videos').getPublicUrl(path).data.publicUrl;
           kind = 'video';
         } else {
@@ -748,6 +755,7 @@
           const path = me + '/story-' + stamp + '.jpg';
           const up = await sb.storage.from('post-images').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
           if (up.error) throw new Error('رفع الصورة: ' + up.error.message);
+          uploadedAssets.push({ bucket: 'post-images', path });
           mediaUrl = sb.storage.from('post-images').getPublicUrl(path).data.publicUrl;
           kind = 'image';
         }
@@ -767,6 +775,7 @@
         const path = me + '/' + stamp + '.jpg';
         const up = await sb.storage.from('post-images').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
         if (up.error) throw new Error('رفع الصورة: ' + up.error.message);
+        uploadedAssets.push({ bucket: 'post-images', path });
         imageUrl = sb.storage.from('post-images').getPublicUrl(path).data.publicUrl;
       }
 
@@ -776,11 +785,15 @@
         const path = me + '/' + stamp + '.' + ext;
         const up = await sb.storage.from('post-videos').upload(path, f, { contentType: f.type, upsert: false });
         if (up.error) throw new Error('رفع الفيديو: ' + up.error.message);
+        uploadedAssets.push({ bucket: 'post-videos', path });
         videoUrl = sb.storage.from('post-videos').getPublicUrl(path).data.publicUrl;
         if (st.poster) {
           const pp = me + '/' + stamp + '-cover.jpg';
           const upc = await sb.storage.from('post-images').upload(pp, st.poster, { contentType: 'image/jpeg', upsert: false });
-          if (!upc.error) imageUrl = sb.storage.from('post-images').getPublicUrl(pp).data.publicUrl;
+          if (!upc.error) {
+            uploadedAssets.push({ bucket: 'post-images', path: pp });
+            imageUrl = sb.storage.from('post-images').getPublicUrl(pp).data.publicUrl;
+          }
         }
       }
 
@@ -796,6 +809,7 @@
       toast('تم النشر ✅');
       if (window.sxReloadPosts) window.sxReloadPosts();
     } catch (e) {
+      await cleanupUploadedAssets();
       toast('وقع مشكل: ' + e.message);
       btn.disabled = false;
       btn.textContent = label;

@@ -92,13 +92,15 @@
     items.forEach((n) => {
       const who = names.get(n.actor_id) || 'شي واحد';
       const row = mk('div', 'sxn-row' + (n.__fresh ? ' new' : ''));
-      const icon = n.type === 'like' ? '💜' : n.type === 'comment' ? '💬' : '👤';
+      const icon = n.type === 'like' ? '💜' : n.type === 'comment' ? '💬' : n.type === 'match' ? '💞' : '👤';
       let text = who + ' ';
       if (n.type === 'like') text += 'عجبو منشورك';
       else if (n.type === 'comment') text += 'علّق على منشورك';
+      else if (n.type === 'match') text += 'تطابق معك في SocialX Match!';
       else text += 'بدا كيتابعك';
       const t = mk('div', 'sxn-txt', text);
       if (n.type === 'comment' && n.body) t.append(mk('small', '', '“' + n.body + '”'));
+      else if (n.type === 'match' && n.body) t.append(mk('small', '', n.body));
       t.append(mk('small', '', ago(n.created_at)));
       row.append(mk('div', 'sxn-ic', icon), t);
       list.append(row);
@@ -128,11 +130,21 @@
     if (ids.length) {
       items.forEach((n) => { n.read = true; });
       paintBadge();
-      sb.from('notifications').update({ read: true }).in('id', ids).then(() => {});
+      sb.from('notifications').update({ read: true }).in('id', ids).then((r) => {
+        if (r && r.error) console.error('notifications markRead', r.error.message);
+      });
     }
   }
   bell.onclick = openPage;
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePage(); });
+
+  function cleanup() {
+    if (channel) {
+      sb.removeChannel(channel);
+      channel = null;
+    }
+    closePage();
+  }
 
   function subscribe() {
     if (channel) { sb.removeChannel(channel); channel = null; }
@@ -143,7 +155,8 @@
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'user_id=eq.' + me },
         async (payload) => {
-          const n = payload.new;
+          const n = payload && payload.new;
+          if (!n || (n.id && items.some((x) => String(x.id) === String(n.id)))) return;
           n.__fresh = true;
           items.unshift(n);
           await fillNames([n]);
@@ -159,11 +172,15 @@
     me = id;
     items = [];
     paintBadge();
-    closePage();
-    if (!me) { wrap.style.display = 'none'; if (channel) { sb.removeChannel(channel); channel = null; } return; }
+    cleanup();
+    if (!me) { wrap.style.display = 'none'; return; }
     wrap.style.display = 'flex';
     load();
     subscribe();
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', cleanup);
+    window.addEventListener('pagehide', cleanup);
   }
   sb.auth.onAuthStateChange((_e, s) => {
     setTimeout(() => setUser(s ? s.user.id : null), 0);

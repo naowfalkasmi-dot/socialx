@@ -164,6 +164,7 @@
   head.append(title, back);
   const body = mk('div');
   const msgEl = mk('p', 'hint');
+  msgEl.id = 'sxSettingsMsg';
   panel.append(head, body, msgEl);
   function msg(t) { msgEl.textContent = t || ''; }
 
@@ -282,19 +283,33 @@
 
     body.append(mk('h3', '', 'تغيير البريد الإلكتروني'));
     const em = document.createElement('input');
+    em.id = 'sxAccountEmail';
     em.type = 'email';
     em.placeholder = 'البريد الجديد';
     em.autocomplete = 'email';
     em.style.cssText = INPUT;
+    const cpEmail = document.createElement('input');
+    cpEmail.id = 'sxAccountCurrentPass';
+    cpEmail.type = 'password';
+    cpEmail.placeholder = 'كلمة السر الحالية (مطلوبة لتغيير البريد)';
+    cpEmail.autocomplete = 'current-password';
+    cpEmail.style.cssText = INPUT;
     const sv = mk('button', 'btn', 'تغيير البريد');
+    sv.id = 'sxAccountEmailSave';
     sv.onclick = async () => {
       const v = em.value.trim();
+      const pwd = cpEmail.value;
       if (!/^\S+@\S+\.\S+$/.test(v)) { msg('كتب بريد صحيح'); return; }
-      const { error } = await sb.auth.updateUser({ email: v });
-      if (error) msg('وقع مشكل: ' + error.message);
-      else msg('بعثنا ليك رسالة تأكيد. حتى تأكد البريد الجديد ما غيتبدلش ✉️');
+      if (!pwd) { msg('المرجو إدخال كلمة السر الحالية'); return; }
+      const { error } = await sb.auth.updateUser({ email: v, currentPassword: pwd });
+      if (error) {
+        msg('وقع مشكل: ' + error.message);
+      } else {
+        cpEmail.value = '';
+        msg('بعثنا ليك رسالة تأكيد. حتى تأكد البريد الجديد ما غيتبدلش ✉️');
+      }
     };
-    body.append(em, sv);
+    body.append(em, cpEmail, sv);
 
     body.append(mk('h3', '', 'حذف الحساب'));
     body.append(mk('p', 'hint', 'حذف الحساب نهائيا خاصو سيرفر آمن، وغنزيدوه قبل الإطلاق الرسمي. دابا تقدر تمسح منشوراتك من "بياناتي".'));
@@ -312,27 +327,38 @@
     }
 
     body.append(mk('h3', '', 'تغيير كلمة السر'));
+    const cpOld = document.createElement('input');
+    cpOld.id = 'sxSecCurrentPass';
+    cpOld.type = 'password';
+    cpOld.placeholder = 'كلمة السر الحالية';
+    cpOld.autocomplete = 'current-password';
+    cpOld.style.cssText = INPUT;
     const p1 = document.createElement('input');
+    p1.id = 'sxSecNewPass';
     p1.type = 'password';
-    p1.placeholder = 'كلمة السر الجديدة (6 حروف على الأقل)';
+    p1.placeholder = 'كلمة السر الجديدة (8 حروف على الأقل)';
     p1.autocomplete = 'new-password';
     p1.style.cssText = INPUT;
     const p2 = document.createElement('input');
+    p2.id = 'sxSecConfirmPass';
     p2.type = 'password';
-    p2.placeholder = 'عاود كتب كلمة السر';
+    p2.placeholder = 'عاود كتب كلمة السر الجديدة';
     p2.autocomplete = 'new-password';
     p2.style.cssText = INPUT;
     const save = mk('button', 'btn', 'تغيير كلمة السر');
+    save.id = 'sxSecSavePass';
     save.onclick = async () => {
-      if (p1.value.length < 6) { msg('كلمة السر خاصها 6 حروف على الأقل'); return; }
+      if (cpOld.value.length < 8) { msg('المرجو إدخال كلمة السر الحالية'); return; }
+      if (p1.value.length < 8) { msg('كلمة السر الجديدة خاصها تكون 8 حروف على الأقل'); return; }
       if (p1.value !== p2.value) { msg('كلمتين السر ماشي بحال بحال'); return; }
-      const { error } = await sb.auth.updateUser({ password: p1.value });
+      const { error } = await sb.auth.updateUser({ password: p1.value, currentPassword: cpOld.value });
       if (error) { msg('وقع مشكل: ' + error.message); return; }
+      cpOld.value = '';
       p1.value = '';
       p2.value = '';
       msg('تبدلات كلمة السر ✅');
     };
-    body.append(p1, p2, save);
+    body.append(cpOld, p1, p2, save);
 
     body.append(mk('h3', '', 'الأجهزة'));
     const all = mk('button', 'ghost', 'تسجيل الخروج من كل الأجهزة');
@@ -593,9 +619,11 @@
     const awInfo = mk(
       'p',
       'hint',
-      window.SocialXAppwrite && window.SocialXAppwrite.initialized
-        ? '✅ Appwrite Browser SDK مهيّأ (Shadow Mode) | المصادقة والبيانات الحالية عبر Supabase.'
-        : '⚠️ Appwrite Browser SDK غير مهيّأ حالياً.'
+      sb && sb.provider === 'appwrite'
+        ? '✅ محول Appwrite مفعّل محلياً | المصادقة والبيانات والتخزين عبر Appwrite Adapter.'
+        : window.SocialXAppwrite && window.SocialXAppwrite.initialized
+          ? '✅ Appwrite Browser SDK مهيّأ (Shadow Mode) | المصادقة والبيانات الحالية عبر Supabase.'
+          : '⚠️ Appwrite Browser SDK غير مهيّأ حالياً.'
     );
     const awOut = mk('p', 'hint', '');
     const awBtn = mk('button', 'btn', 'اختبار اتصال Appwrite');

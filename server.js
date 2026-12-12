@@ -30,6 +30,7 @@ app.use((req, res, next) => {
     '/main.js',
     '/package.json',
     '/package-lock.json',
+    '/appwrite.json',
     '/metadata.json',
     '/setup-appwrite-schema.js',
     '/walkthrough.md',

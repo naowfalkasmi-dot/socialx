@@ -56,15 +56,27 @@
     wrap.style.width = size + 'px';
     wrap.style.height = size + 'px';
     wrap.style.overflow = 'hidden';
+    const initial = (p.display_name || 'U')[0].toUpperCase();
+    wrap.textContent = initial;
     if (p.photo_url) {
       const img = document.createElement('img');
-      img.src = p.photo_url;
       img.alt = '';
       img.referrerPolicy = 'no-referrer';
       img.style.cssText = 'width:100%;height:100%;object-fit:cover';
-      wrap.append(img);
-    } else {
-      wrap.textContent = (p.display_name || 'U')[0].toUpperCase();
+      const bucket = sb.storage && typeof sb.storage.from === 'function' ? sb.storage.from('socialx_media') : null;
+      if (bucket && typeof bucket.resolveMatchPhotoUrl === 'function') {
+        bucket.resolveMatchPhotoUrl(p.user_id, p.photo_url).then((safeUrl) => {
+          if (safeUrl) {
+            wrap.textContent = '';
+            img.src = safeUrl;
+            wrap.append(img);
+          }
+        }).catch(() => {});
+      } else {
+        wrap.textContent = '';
+        img.src = p.photo_url;
+        wrap.append(img);
+      }
     }
     return wrap;
   }
@@ -166,8 +178,14 @@
 
   // تحديث اللائحة ملي كتوصل رسالة، وملي كتسد الدردشة
   let channel = null;
+  function cleanup() {
+    if (channel) {
+      sb.removeChannel(channel);
+      channel = null;
+    }
+  }
   function subscribe() {
-    if (channel) { sb.removeChannel(channel); channel = null; }
+    cleanup();
     if (!me) return;
     channel = sb
       .channel('inbox-' + me)
@@ -183,12 +201,20 @@
       setTimeout(load, 400);
     }
   });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', cleanup);
+    window.addEventListener('pagehide', cleanup);
+  }
 
   function setUser(id) {
     if (id === me) return;
     me = id;
+    if (!me) {
+      cleanup();
+      sec.classList.add('hidden');
+      return;
+    }
     subscribe();
-    if (!me) sec.classList.add('hidden');
   }
   sb.auth.onAuthStateChange((_e, s) => {
     setTimeout(() => setUser(s ? s.user.id : null), 0);

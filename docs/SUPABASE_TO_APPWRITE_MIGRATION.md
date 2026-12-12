@@ -1,0 +1,91 @@
+# خطة ترحيل البيانات من Supabase إلى Appwrite لمشروع SocialX
+
+- **المصدر الموروث**: مشروع Supabase على `https://ouchxygnnujvrncvsagf.supabase.co`
+- **الوجهة الجديدة**: مشروع Appwrite `6b12205b003a632dc9f6` (`https://fra.cloud.appwrite.io/v1`)، قاعدة البيانات `6b1223940018bf1d501d`، الباكت `socialx_media`
+- **الحالة الحالية في هذه البيئة**: **خطة مكتملة وجاهزة للتنفيذ الفعلي، ولم يُنفّذ أي ترحيل أو كتابة على Supabase أو Appwrite Cloud**. عند فحص الاتصال بالخادم الموروث `ouchxygnnujvrncvsagf.supabase.co` تعذر حل اسم النطاق (`DNS Could not resolve host`) من داخل الحاوية ولا تتوفر مفاتيح الخدمة (`SUPABASE_SERVICE_ROLE_KEY` / `APPWRITE_API_KEY`).
+
+> **تحذير جوهري قبل التنفيذ**:
+> يُمنع إيقاف أو حذف مشروع Supabase أو مسح جداوله أو وحدات التخزين فيه قبل اكتمال الترحيل والتحقق من مطابقة عدد السجلات والملفات وتشغيل جميع اختبارات Cloud E2E بنجاح بنسبة **100%**.
+
+---
+
+## 1. ترتيب الترحيل الآمن على 6 مراحل
+
+### المرحلة أ: التجهيز والنسخ الاحتياطي المسبق (Non-Destructive)
+1. أخذ نسخة احتياطية كاملة (Schema + Data Dump) من قاعدة بيانات Supabase ومحتوى Storage Buckets (`avatars`, `post-images`, `post-videos`, `match-photos`).
+2. التأكد من وجود نسخة مشروع نظيفة (`socialx-clean-backup.tar.gz`) وتثبيت ملف `auth.supabase-backup.js`.
+3. تشغيل التجهيز غير التدميري لمخطط Appwrite:
+   ```bash
+   node setup-appwrite-schema.js --dry-run
+   node setup-appwrite-schema.js --apply
+   ```
+4. نشر الوظائف الاثنتي عشرة وضبط متغيرات البيئة (بما في ذلك `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID`, `APPWRITE_BUCKET_ID`, `APPWRITE_CRON_SECRET`).
+
+### المرحلة ب: ترحيل حسابات المستخدمين (Supabase `auth.users` ← Appwrite Auth)
+| الحقل في Supabase | المقابل في Appwrite | الملاحظات الإلزامية |
+|---|---|---|
+| `id` (UUID) | `$id` (`userId` صريح) | **يجب** الحفاظ على نفس المعرّف لضمان تطابق جميع العلاقات (`user_id`, `sender_id`, `actor_id`...). |
+| `email` | `email` | تحويل البريد إلى صيغة معيارية مع التحقق من عدم وجود تكرار. |
+| `raw_user_meta_data.username` أو `profiles.username` | `name` | اسم المستخدم الظاهر في حساب Appwrite. |
+| `email_confirmed_at` | `emailVerification` | يُضبط إلى `true` إذا كان البريد مؤكداً مسبقاً في Supabase. |
+| `encrypted_password` (`$2a$/$2b$`) | عبر `users.createBcryptUser({ userId, email, password, name })` | تدعم Appwrite استيراد تجزئات **bcrypt** مباشرة عبر Server SDK! أما إذا تعذر تصدير العمود أو استُخدمت خوارزمية غير متوافقة، فيُنشأ الحساب بكلمة مرور عشوائية طويلة مع إطلاق تنبيه/رابط استعادة كلمة السر (`createRecovery`) للمستخدم عند أول دخول. |
+
+### المرحلة ج: ترحيل الجداول الـ 16 إلى `TablesDB` مع الصلاحيات والعلاقات
+
+تُرحّل الجداول وفق الترتيب التالي للحفاظ على الاعتماديات، مع توليد صلاحيات كل صف من خلال `appwrite/permissions.js` (`generateRowPermissions`):
+
+1. **`profiles`**:
+   - `$id` = `id` (`user_id` = `id`)، مع تحديث `avatar_url` بعد مرحلة ترحيل الملفات (أو وفق جدول الخرائط `urlMap`).
+2. **`user_settings`**:
+   - `user_id` + تحويل حقل `data` من JSON Object إلى نص JSON مُنظّف (`JSON.stringify`) لأن نوع العمود في Appwrite هو `string`.
+3. **`follows`**:
+   - الحقول: `follower_id`, `following_id`, `created_at` (منع التكرار عبر فحص الزوج).
+4. **`posts`**:
+   - الحفاظ على `$id` = `id`, `user_id`, `content`, `created_at`, `edited_at`, واستبدال `image_url` و`video_url` بروابط Appwrite الجديدة بعد رفع الملفات.
+5. **`post_likes`**:
+   - الحفاظ على `post_id`, `user_id`, `created_at`.
+6. **`post_comments`**:
+   - الحفاظ على `$id` = `id`, `post_id`, `user_id`, `parent_id`, `body`, `created_at`, `edited_at` (ترحيل التعليقات الجذرية أولاً ثم الردود ذات `parent_id`).
+7. **`saved_posts`**:
+   - الحقول: `user_id`, `post_id`, `note`, `created_at` — صلاحية القراءة/الحذف/التحديث للمالك فقط (`user:<user_id>`).
+8. **`hidden_items`**:
+   - الحقول: `user_id`, `target_id`, `target_type` (`post` | `comment`), `created_at` — صلاحية للمالك فقط.
+9. **`stories`**:
+   - الحقول: `$id`, `user_id`, `kind`, `caption`, `created_at`, `expires_at`, وتحديث `media_url` بالرابط الجديد. يُنصح بتصفية القصص المنتهية قبل الترحيل أو ترك تنظيفها لـ CRON `sx_clean_expired_stories`.
+10. **`match_profiles`**:
+    - الحقول: `user_id`, `display_name`, `age` (التحقق `18..100`), `city`, `bio`, `interests` (مصفوفة نصوص), `visible`, `created_at`, `updated_at`، وتحديث `photo_url` بروابط `match_media` المعزولة.
+11. **`match_likes`** و**`match_passes`**:
+    - الحقول: `from_user`, `to_user`, `created_at`.
+12. **`match_blocks`**:
+    - الحقول: `blocker`, `blocked`, `created_at` — صلاحية القراءة والتعامل معزولة للمالك.
+13. **`match_reports`**:
+    - الحقول: `reporter`, `reported`, `reason`, `created_at` — **بدون أي صلاحية قراءة للعامة أو للمُبلَّغ ضده** (`admins_team` عند التفعيل أو الإدارة فقط).
+14. **`messages`**:
+    - الحقول: `$id`, `sender_id`, `receiver_id`, `message`, `read_at`, `created_at` — صلاحيات القراءة لكل من المرسل والمستقبل فقط (`read("user:<sender>")`, `read("user:<receiver>")`).
+15. **`notifications`**:
+    - الحقول: `$id`, `user_id`, `actor_id`, `type`, `post_id`, `body`, `read`, `created_at`, وملء `event_key` بقيمة فريدة تاريخية مثل `legacy:notif:<old_id>` لتفادي تعارض الفهرس الفريد `unique_notif_event`.
+
+### المرحلة د: ترحيل الملفات إلى باكت `socialx_media`
+
+| المصدر في Supabase Storage | التصنيف في Appwrite | الصلاحيات الإلزامية على الملف |
+|---|---|---|
+| `avatars/<userId>/*` | `socialx_media` (نطاق اجتماعي) | `read("any")` أو `read("users")` حسب `SX_SOCIAL_READ_VISIBILITY` + `delete("user:<userId>")` |
+| `post-images/<userId>/*` | `socialx_media` (نطاق اجتماعي) | نفس صلاحيات النطاق الاجتماعي + `delete("user:<userId>")` |
+| `post-videos/<userId>/*` | `socialx_media` (نطاق اجتماعي) | نفس صلاحيات النطاق الاجتماعي + `delete("user:<userId>")` |
+| `match-photos/<userId>/*` (أو أي صورة تعارف) | `socialx_media` (نطاق `match_media` الخاص) | **حصراً** `read("user:<userId>")` و`delete("user:<userId>")`؛ وتُعرض فقط عبر `getMatchMedia` |
+
+- صيغة الرابط المحفوظة في الجداول بعد الرفع:
+  `https://fra.cloud.appwrite.io/v1/storage/buckets/socialx_media/files/<newFileId>/view?project=6b12205b003a632dc9f6`
+- الاحتفاظ بملف ربط (`id_url_migration_map.json` خارج Git) يربط كل رابط Supabase قديم بـ `$id` الجديد والرابط الجديد لتسهيل المراجعة والتدقيق.
+
+### المرحلة هـ: التحقق والمطابقة بعد الترحيل (Reconciliation Report)
+قبل فتح التحويل للمستخدمين، يجب توليد تقرير مطابقة آلي يتحقق من:
+1. تطابق **عدد المستخدمين** في Supabase مع Appwrite Auth (`auth_users_count`).
+2. تطابق **عدد الصفوف في كل جدول من الجداول الـ 16** (مع تسجيل أسباب أي فرق مقصود مثل القصص المنتهية).
+3. تطابق **عدد الملفات ومجموع الأحجام/تجزئة SHA-256** في `socialx_media` مقابل الباكتات الأربعة في Supabase.
+4. عدم بقاء أي رابط يحتوي `supabase.co/storage` داخل أعمدة `avatar_url`, `image_url`, `video_url`, `media_url`, `photo_url`.
+5. اجتياز قائمة التحقق Cloud E2E في البند 6 من `docs/APPWRITE_CLOUD_DEPLOYMENT_CHECKLIST.md`.
+
+### المرحلة و: قطع التحويل (Cutover) والمراقبة
+1. استمرار مراقبة Appwrite Cloud لمدة لا تقل عن 72 ساعة مع إبقاء Supabase في وضع القراءة الاحتياطي (عدم إيقافه أو حذفه).
+2. عدم حذف `auth.supabase-backup.js` ولا إزالة خطة الرجوع إلا بعد استقرار الإنتاج الكامل.

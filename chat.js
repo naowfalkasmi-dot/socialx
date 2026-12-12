@@ -118,6 +118,15 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  function cleanup() {
+    if (channel) {
+      sb.removeChannel(channel);
+      channel = null;
+    }
+    currentChatUser = null;
+    unread.clear();
+  }
+
   function subscribe() {
     if (channel) {
       sb.removeChannel(channel);
@@ -149,13 +158,14 @@
   function setUser(id) {
     if (id === me) return;
     me = id;
-    unread.clear();
+    cleanup();
     refreshBadges();
-    subscribe();
     if (!me) {
       const modal = $('chatModal');
       if (modal) modal.classList.add('hidden');
+      return;
     }
+    subscribe();
   }
 
   document.addEventListener('click', (e) => {
@@ -163,6 +173,11 @@
     if (!btn) return;
     window.openChat(btn.getAttribute('data-chat-user'), btn.getAttribute('data-chat-name'));
   });
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', cleanup);
+    window.addEventListener('pagehide', cleanup);
+  }
 
   const wait = setInterval(() => {
     const c = $('datingContent');

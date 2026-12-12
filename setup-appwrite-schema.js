@@ -23,6 +23,7 @@ import {
   APPWRITE_PUBLIC_CONFIG,
   DEFAULT_DECISION_FLAGS,
   STORAGE_SPEC,
+  MATCH_RULES,
   TABLES,
   getServerAppwriteConfig,
   getServerDecisionFlags
@@ -161,7 +162,7 @@ export function buildSchemaDefinitions(flags = DECISION_FLAGS) {
       columns: [
         { key: 'user_id', type: 'varchar', size: 36, required: true, description: 'معرف المستخدم الفريد' },
         { key: 'display_name', type: 'varchar', size: 40, required: true, description: 'اسم العرض (2-40 حرف)' },
-        { key: 'age', type: 'integer', required: true, min: 18, max: 120, description: 'العمر الإلزامي (18+)' },
+        { key: 'age', type: 'integer', required: true, min: MATCH_RULES.minAge, max: MATCH_RULES.maxAge, description: 'العمر الإلزامي للبالغين (18-100 سنة)' },
         { key: 'city', type: 'varchar', size: 80, required: false, description: 'المدينة' },
         { key: 'bio', type: 'varchar', size: 500, required: false, description: 'النبذة التعريفية' },
         { key: 'interests', type: 'varchar', size: 60, array: true, required: false, description: 'مصفوفة الاهتمامات (حتى 10 عناصر)' },
