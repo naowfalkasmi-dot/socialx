@@ -22,7 +22,7 @@ const USERNAME_RE = /^[\p{L}\p{N}_]{3,20}$/u;
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
-    const deps = customDeps || createServerServices();
+    const deps = customDeps || createServerServices({ request: req });
     const { tablesDB, storage, databaseId, storageBucketId, decisionFlags } = deps;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
