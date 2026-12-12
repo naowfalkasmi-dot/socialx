@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { TABLES } from '../appwrite/config.js';
 
 const EXPECTED_TABLES = Object.values(TABLES);
@@ -41,7 +42,7 @@ export async function verifyExport(outputDir) {
   return { status: 'verified', tables: results, verifiedAt: new Date().toISOString() };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const target = process.argv[2];
   if (!target) {
     console.error('Usage: node scripts/verify-supabase-export.js <export-directory>');
