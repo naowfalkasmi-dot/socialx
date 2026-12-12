@@ -14,7 +14,7 @@
 توجد في الفرع طبقة توافق Appwrite، وتعريفات 16 جدولاً، و12 وظيفة خادمية، وأدوات فحص/تصدير محلية. أُصلح في هذه الجولة تمرير مفتاح Appwrite المؤقت `x-appwrite-key` إلى الوظائف الاثنتي عشرة، وأضيفت اختبارات ارتداد لهذا المسار، بما فيها اختبار المفتاح المؤقت للجدولة ورفض المفتاح المزيف. هذا يصف جاهزية الشيفرة للاختبار، لا تشغيل التطبيق على Appwrite.
 
 > **بيان صريح حول التشغيل السحابي**:
-> تطبيق SocialX **لم ينتقل إلى Appwrite Cloud ولم يُثبت أنه يعمل سحابياً**. نجح GitHub Actions على commit `323416ae11ff3bdd322b8e5473ee8ebc0d0424c9` بفحص المستودع و`77/77` اختباراً؛ هذه اختبارات شيفرة ومحاكاة وليست Cloud E2E. كما أن `appwrite/config.js` ما زال يحدد `authProvider: 'supabase'` و`dataProvider: 'supabase'`. لا يوجد backup قابل للاستعادة تم التحقق منه، ولا جرد فعلي لملفات Supabase، ولا استيراد Auth/Storage/Rows إلى Appwrite. لذلك الحالة **غير جاهزة للإنتاج أو Cutover**.
+> تطبيق SocialX **لم ينتقل إلى Appwrite Cloud ولم يُثبت أنه يعمل سحابياً**. يختار `auth.js` جسر التوافق المبني على Appwrite أولاً (`appwrite/auth-v1.js` و`appwrite/sb-adapter.js`)، ولا يسمح بالرجوع إلى Supabase إلا بعلم صريح مؤقت. تم تحديث بيانات `SHADOW_INTEGRATION_CONFIG` لتطابق هذا المسار. نجح GitHub Actions على commit `3720ddac2c74a884bb03d419175acbaeec8ea69d` بعدد `83/83` اختباراً؛ هذه اختبارات شيفرة ومحاكاة وليست Cloud E2E. لا يوجد backup قابل للاستعادة تم التحقق منه، ولا تصدير بيانات مستخدمين فعلي، ولا استيراد Auth/Storage/Rows إلى Appwrite. لذلك الحالة **غير جاهزة للإنتاج أو Cutover**.
 
 ---
 
@@ -23,7 +23,7 @@
 | الوحدة | الدور الوظيفي | تكامل Appwrite المعتمد |
 |---|---|---|
 | `index.html` | ترتيب تحميل صارم للسكربتات | `appwrite/sdk/browser-client.js` ← `appwrite/config.js` ← `appwrite/auth-v1.js` ← `appwrite/sb-adapter.js` ← `auth.js` قبل جميع وحدات التطبيق |
-| `auth.js` | تهيئة `window.sb` + استعادة كلمة السر | يحتوي مسار توافق Appwrite، لكن مزود المصادقة/البيانات المحدد في `appwrite/config.js` ما زال Supabase؛ لا يُعد هذا Cutover إلى Appwrite |
+| `auth.js` | تهيئة `window.sb` + استعادة كلمة السر | يختار جسر Appwrite أولاً؛ الرجوع إلى Supabase يحتاج تفعيلاً صريحاً. هذا يثبت اختيار المسار في الكود فقط، لا جاهزية Appwrite Cloud أو اكتمال الترحيل |
 | `settings.js` | الإعدادات وتحديث البريد وكلمة السر وتصدير البيانات | يتحقق من `currentPassword` عند تغيير البريد أو كلمة السر، ويدعم `user_settings` وتصديراً جزئياً عبر `sx_manage_user_data`؛ حذف الحساب الكامل غير منفذ، وواجهة الإعدادات تصرّح بأنه مؤجل |
 | `posts.js` | المنشورات، المحفوظات، المخفيات، الإعجابات، التعليقات | يربط `posts`, `post_likes`, `post_comments`, `saved_posts`, `hidden_items` مع عزل المستخدمين، **وتنظيف الملفات المرفوعة تلقائياً عند فشل الإدراج** |
 | `composer.js` | محرر المنشورات والصور والريلز والقصص | يرفع إلى `socialx_media` عبر الجسر **وينظف الملفات المرفوعة تلقائياً عند فشل إدراج المنشور أو القصة** |
@@ -69,8 +69,8 @@
 |---|---|---|---|
 | فحص الشيفرة والأمان والوظائف المستقلة | `npm run check` | ناجح (`89` ملف JS + `12` وظيفة مستقلة، `0` أسرار مكشوفة) | محلي / فحص ساكن |
 | اختبار المخطط والجداول والأمان | `tests/verify-schema-and-security.test.js` | ضمن نجاح `77/77` في CI | GitHub Actions / محاكاة |
-| اختبار المصادقة والواجهة ومسارات التطبيق | `tests/appwrite-auth-and-paths.test.js` | ضمن نجاح `77/77` في CI | GitHub Actions / محاكاة |
-| اختبار تكامل وضع الظل الأساسي | `tests/shadow-integration.test.js` | ضمن نجاح `77/77` في CI | GitHub Actions / فحص ساكن |
+| اختبار المصادقة والواجهة ومسارات التطبيق | `tests/appwrite-auth-and-paths.test.js` | ضمن نجاح `83/83` في CI | GitHub Actions / محاكاة |
+| اختبار تكامل وضع الظل الأساسي | `tests/shadow-integration.test.js` | ضمن نجاح `83/83` في CI | GitHub Actions / فحص ساكن |
 | المعاينة الجافة للمخطط بدون اتصال | `npm run dry-run` | ناجح (`16` جدولاً + `socialx_media`) | محلي فقط |
 | فحص وصول نقطة اتصال Appwrite Cloud | `GET https://fra.cloud.appwrite.io/v1/health/version` | استجابة HTTP `200` | سحابي (قراءة صحة فقط) |
 | فحص نقطة اتصال Supabase الموروثة | `ouchxygnnujvrncvsagf.supabase.co` | تعذر حل الاسم (`DNS Could not resolve host`) من داخل الحاوية | شبكة الحاوية |
