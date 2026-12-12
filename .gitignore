@@ -1,0 +1,7 @@
+
+# Sensitive SocialX migration exports
+.socialx-migration-export/
+socialx-migration-export/
+*.ndjson
+*.ndjson.part
+checkpoint.json
