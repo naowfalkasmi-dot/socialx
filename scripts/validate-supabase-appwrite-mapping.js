@@ -191,7 +191,6 @@ export async function validateExportAgainstAppwrite({
         rowIds.add(row.id);
       }
 
-      if (typeof row.id === 'string' && APPWRITE_ID_PATTERN.test(row.id)) rowIds.add(row.id);
       for (const column of target.columns) {
         const value = row[column.key];
         if (value !== null && value !== undefined) tableKeys.get(column.key).add(value);
