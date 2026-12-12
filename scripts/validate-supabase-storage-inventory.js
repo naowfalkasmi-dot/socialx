@@ -3,6 +3,7 @@
  * Appwrite file constraints. Read-only: no network and no file transfer.
  */
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const MAX_FILE_BYTES = 30 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'mp4', 'webm', 'mov']);
@@ -92,7 +93,7 @@ export function validateInventoryFile(filePath) {
   return validateInventory(report);
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     const filePath = process.argv[2];
     if (!filePath) fail('Usage: node scripts/validate-supabase-storage-inventory.js "<inventory.json>"');
