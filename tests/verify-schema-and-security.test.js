@@ -466,6 +466,23 @@ test('[Unit] Appwrite Functions use the per-execution x-appwrite-key', () => {
   assert.equal(deps.apiKey, 'ephemeral_function_key');
   assert.equal(deps.projectId, APPWRITE_PUBLIC_CONFIG.projectId);
   assert.equal(deps.databaseId, getServerAppwriteConfig().databaseId);
+
+  // Scheduled executions must validate the same short-lived key Appwrite injected.
+  assert.equal(verifyCronExecution({
+    headers: {
+      'x-appwrite-trigger': 'schedule',
+      'x-appwrite-key': 'ephemeral_function_key'
+    }
+  }, deps), true);
+  assert.equal(verifyCronExecution({
+    headers: {
+      'x-appwrite-trigger': 'schedule',
+      'x-appwrite-key': 'attacker_supplied_key'
+    }
+  }, deps), false);
+  assert.equal(verifyCronExecution({
+    headers: { 'x-appwrite-key': 'ephemeral_function_key' }
+  }, deps), false);
 });
 
 test('[Mocked 09] Auth & Header Spoofing: يرفض غياب JWT أو JWT تالف أو تعارض x-appwrite-user-id أو حساب معطّل', async () => {
