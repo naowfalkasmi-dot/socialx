@@ -531,7 +531,7 @@ test('[Mocked 09] Auth & Header Spoofing: يرفض غياب JWT أو JWT تال�
   assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule' } }, deps), false);
   assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-key': 'test_server_api_key' } }, deps), false);
   assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_secret_only', 'x-cron-secret': 'test_cron_secret' } }, deps), false);
-  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_test_1', 'x-appwrite-key': 'test_server_api_key' } }, deps), true);
+  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_test_1', 'x-appwrite-key': 'test_server_api_key', 'x-cron-secret': 'test_cron_secret' } }, deps), true);
   assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_test_2', 'x-appwrite-key': 'ephemeral_function_key', 'x-cron-secret': 'test_cron_secret' } }, deps), true);
 });
 
