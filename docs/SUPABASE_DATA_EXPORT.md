@@ -16,9 +16,17 @@
 
 ```powershell
 $env:SUPABASE_URL = "https://ouchxygnnujvrncvsagf.supabase.co"
-$env:SUPABASE_SERVICE_ROLE_KEY = Read-Host "Paste Supabase service role key"
-npm run export-supabase -- --export
-Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
+$secure = Read-Host "Supabase service role key" -AsSecureString
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $env:SUPABASE_SERVICE_ROLE_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+  npm run export-supabase -- --export
+}
+finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+  Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY -ErrorAction SilentlyContinue
+  $secure.Dispose()
+}
 ```
 
 سيكون مجلد التصدير افتراضياً بجانب مجلد المشروع باسم `socialx-migration-export`. لا تنقله إلى Git.
