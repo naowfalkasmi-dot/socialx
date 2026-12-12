@@ -2,7 +2,7 @@
 
 - **المصدر الموروث**: مشروع Supabase على `https://ouchxygnnujvrncvsagf.supabase.co`
 - **الوجهة الجديدة**: مشروع Appwrite `6b12205b003a632dc9f6` (`https://fra.cloud.appwrite.io/v1`)، قاعدة البيانات `6b1223940018bf1d501d`، الباكت `socialx_media`
-- **الحالة الحالية في هذه البيئة**: **هذه وثيقة تصميم وخطة ترحيل فقط وليست أداة تنفيذ جاهزة**. لا يوجد حالياً مشغّل ترحيل موثق ضمن `scripts/`؛ ولم يُنفّذ أي ترحيل أو كتابة على Supabase أو Appwrite Cloud. يلزم أولاً بناء مشغّل تصدير/استيراد واختباره، وتوفير وصول آمن إلى المصدر والوجهة. لم تتوفر في بيئة المراجعة مفاتيح الخدمة (`SUPABASE_SERVICE_ROLE_KEY` / `APPWRITE_API_KEY`)، كما تعذر التحقق من اتصال Supabase من بيئة المراجعة السابقة.
+- **الحالة الحالية في هذه البيئة**: **هذه وثيقة تصميم وخطة ترحيل، وأضيفت أداة تصدير محلية للقراءة فقط للجداول الـ16 (`scripts/supabase-data-export.js`)**. لا يوجد مستورد إلى Appwrite أو ناقل Auth/Storage بعد؛ ولم يُنفّذ أي ترحيل أو كتابة على Supabase أو Appwrite Cloud. يلزم أولاً بناء مشغّل تصدير/استيراد واختباره، وتوفير وصول آمن إلى المصدر والوجهة. لم تتوفر في بيئة المراجعة مفاتيح الخدمة (`SUPABASE_SERVICE_ROLE_KEY` / `APPWRITE_API_KEY`)، كما تعذر التحقق من اتصال Supabase من بيئة المراجعة السابقة.
 
 > **تحذير جوهري قبل التنفيذ**:
 > يُمنع إيقاف أو حذف مشروع Supabase أو مسح جداوله أو وحدات التخزين فيه قبل اكتمال الترحيل والتحقق من مطابقة عدد السجلات والملفات وتشغيل جميع اختبارات Cloud E2E بنجاح بنسبة **100%**.
@@ -14,11 +14,11 @@
 ### المرحلة أ: التجهيز والنسخ الاحتياطي المسبق (Non-Destructive)
 1. أخذ نسخة احتياطية كاملة (Schema + Data Dump) من قاعدة بيانات Supabase ومحتوى Storage Buckets (`avatars`, `post-images`, `post-videos`, `match-photos`).
 2. التأكد من وجود نسخة مشروع نظيفة (`socialx-clean-backup.tar.gz`) وتثبيت ملف `auth.supabase-backup.js`.
-3. تشغيل التجهيز غير التدميري لمخطط Appwrite:
+3. تشغيل فحص المخطط غير التدميري فقط:
    ```bash
    node setup-appwrite-schema.js --dry-run
-   node setup-appwrite-schema.js --apply
    ```
+   **لا تشغّل `--apply` الآن**؛ لا يُسمح بإنشاء أو تعديل موارد Appwrite Cloud قبل اكتمال النسخة الاحتياطية ومراجعة الفروقات وخطة الرجوع.
 4. نشر الوظائف الاثنتي عشرة وضبط متغيرات البيئة (بما في ذلك `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID`, `APPWRITE_BUCKET_ID`, `APPWRITE_CRON_SECRET`).
 
 ### المرحلة ب: ترحيل حسابات المستخدمين (Supabase `auth.users` ← Appwrite Auth)
@@ -103,3 +103,8 @@
 - Appwrite: واجهة Users API تتضمن إنشاء مستخدم بكلمة مرور bcrypt: https://appwrite.io/docs/references/cloud/server-nodejs/users
 - Appwrite: معالج الترحيل من Supabase يذكر أن OAuth users لا يتم ترحيلهم وأن Functions تحتاج نقلاً يدوياً، كما أن بعض ميزات PostgreSQL لا تنتقل مباشرة: https://appwrite.io/docs/advanced/migrations/supabase
 - لا يُعتمد استيراد Auth قبل اختبار توافق hashes فعلياً، وتأكيد البريد وMFA والجلسات ومعرفات المستخدمين على بيئة تجريبية.
+
+
+## أداة التصدير المحلية الحالية
+
+الأمر `npm run export-supabase -- --export` يصدّر صفوف الجداول الـ16 محلياً بعد فحص OpenAPI والعدد الدقيق ووجود عمود `id` في كل جدول. إذا لم يظهر `id` في أي جدول فسيتوقف قبل تصدير أي صف. بعد التصدير شغّل `npm run verify-export -- <export-directory>`. لا تزال Auth وStorage والاستيراد إلى Appwrite خارج نطاق هذه الأداة.
