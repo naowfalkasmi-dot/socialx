@@ -76,22 +76,15 @@
 | 5.4 | اختبار بناء وتحميل الوظائف الاثنتي عشرة محلياً | تم التحقق من استقلالية كل مجلد وظيفة وصحة exports (`handle` و`default`) بدون استيراد من خارج مجلد الوظيفة. | `جاهزة` |
 | 5.5 | التحقق من تنفيذ الوظائف على السحابة | تشغيل اختبار دخاني لـ `createExecution` على السحابة بعد النشر. | `لم تُختبر` |
 
-### مصفوفة متغيرات البيئة لكل وظيفة (تُضبط في Appwrite Console > Functions > Settings > Variables)
+### مفاتيح الوصول ومتغيرات البيئة للوظائف
 
-| الوظيفة (`$id`) | المتغيرات الإلزامية | المتغيرات الاختيارية | ملاحظات الأمان |
-|---|---|---|---|
-| `sx_manage_profile` | `APPWRITE_API_KEY` (أو Dynamic API Key)، `APPWRITE_DATABASE_ID` | `APPWRITE_BUCKET_ID`, `SX_SOCIAL_READ_VISIBILITY` | يُحفظ السر في Console فقط (Secret = Yes) |
-| `sx_manage_post` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID`, `APPWRITE_BUCKET_ID` | `SX_SOCIAL_READ_VISIBILITY` | يتحقق من ملكية الملف ونطاقه المعتمد |
-| `sx_manage_interaction` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | `SX_SOCIAL_READ_VISIBILITY` | يفرض عزل المحظورين قبل الإشعار والتفاعل |
-| `sx_create_notification` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | — | يثبت وقوع الحدث الفعلي ويمنع التكرار بـ `event_key` |
-| `sx_manage_story` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID`, `APPWRITE_BUCKET_ID` | `SX_SOCIAL_READ_VISIBILITY` | يحسب `expires_at` (24 ساعة) على الخادم فقط |
-| `sx_clean_expired_stories` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID`, `APPWRITE_BUCKET_ID`, `APPWRITE_CRON_SECRET` | — | مشغل CRON فقط (`0 * * * *`) ويتطلب إثبات سر الخادم |
-| `sx_manage_match_profile` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID`, `APPWRITE_BUCKET_ID` | `SX_SOCIAL_READ_VISIBILITY` | يشغّل بوابة `getMatchMedia` لصور `match_media` الخاصة |
-| `sx_handle_match_swipe` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | — | يفرض العمر 18–100 ويولد إشعار التطابق المتبادل |
-| `sx_manage_match_safety` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | — | يدير الحظر ثنائي الاتجاه وإعادة التمرير |
-| `sx_submit_report` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | `SX_MATCH_REPORTS_ACCESS`, `SX_ADMINS_TEAM_ID` | إذا استُخدم فريق مشرفين يجب ضبط `SX_MATCH_REPORTS_ACCESS=admins_team` و`SX_ADMINS_TEAM_ID` |
-| `sx_send_message_secure` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | — | يشترط التطابق المتبادل وعدم الحظر ويحمي `read_at` |
-| `sx_manage_user_data` | `APPWRITE_API_KEY`, `APPWRITE_DATABASE_ID` | — | يعزل `user_settings`, `saved_posts`, `hidden_items` وتصدير البيانات |
+- لا تضبط `APPWRITE_API_KEY` ثابتاً داخل وظائف Appwrite Cloud. Appwrite يولّد مفتاحاً مؤقتاً محدود الصلاحيات لكل تنفيذ، ويضعه في ترويسة الطلب `x-appwrite-key`.
+- تمرّر كل وظيفة كائن الطلب إلى `createServerServices({ request: req })`، ويستخدم SDK هذا المفتاح المؤقت لإنشاء عميل الخادم.
+- صلاحيات هذا المفتاح المؤقت تحددها `scopes` في `appwrite.json`/إعدادات الوظيفة. لا توسّعها إلا عند الحاجة وبعد مراجعة أقل صلاحية.
+- `APPWRITE_FUNCTION_API_ENDPOINT` و`APPWRITE_FUNCTION_PROJECT_ID` يحقنهما Appwrite تلقائياً.
+- معرف قاعدة البيانات والباكت الافتراضيان موجودان في `appwrite/config.js`. يمكن تجاوزهما بمتغيري `APPWRITE_DATABASE_ID` و`APPWRITE_BUCKET_ID` عند الحاجة فقط.
+- متغيرات القرارات الاختيارية: `SX_SOCIAL_READ_VISIBILITY`, `SX_MATCH_REPORTS_ACCESS`, `SX_ADMINS_TEAM_ID`, `SX_PREFS_SYNC_MODE`, `SX_VIDEO_UPLOAD_MODE`.
+- لا تضع أي مفتاح إداري في Git أو المتصفح. للمهمات المحلية الإدارية فقط يمكن استخدام `APPWRITE_API_KEY` في بيئة طرفية آمنة، منفصلة عن مفاتيح التنفيذ المؤقتة للوظائف.
 
 > ملاحظة: توفر بيئة Appwrite Functions تلقائياً `APPWRITE_FUNCTION_API_ENDPOINT` و`APPWRITE_FUNCTION_PROJECT_ID`، ويقرأها `shared/server-config.js` تلقائياً مع وجود قيم احتياطية عامة من `shared/config.js`.
 
