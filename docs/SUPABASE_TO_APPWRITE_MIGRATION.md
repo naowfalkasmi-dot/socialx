@@ -89,3 +89,10 @@
 ### المرحلة و: قطع التحويل (Cutover) والمراقبة
 1. استمرار مراقبة Appwrite Cloud لمدة لا تقل عن 72 ساعة مع إبقاء Supabase في وضع القراءة الاحتياطي (عدم إيقافه أو حذفه).
 2. عدم حذف `auth.supabase-backup.js` ولا إزالة خطة الرجوع إلا بعد استقرار الإنتاج الكامل.
+
+
+## ملاحظة توثيقية حول مسار Auth
+- Supabase documents that password hashes are stored in `auth.users.encrypted_password` and normally use bcrypt: https://supabase.com/docs/guides/auth/password-security
+- Appwrite exposes a dedicated `Create user with bcrypt password` endpoint in its Users API: https://appwrite.io/docs/references/cloud/server-nodejs/users
+- Appwrite's Supabase migration wizard has documented limitations: OAuth users are not migrated and Functions require manual migration. PostgreSQL-specific features may also need redesign: https://appwrite.io/docs/advanced/migrations/supabase
+- لا تعتمد على هذه المراجع وحدها لإجراء import للإنتاج؛ يلزم اختبار توافق فعلي لحسابات تجريبية والتحقق من email verification وMFA والهوية والجلسات.
