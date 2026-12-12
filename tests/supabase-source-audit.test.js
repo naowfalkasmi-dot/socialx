@@ -13,6 +13,11 @@ test('source audit is metadata-only and performs only HEAD/GET requests', async 
     if (String(url).includes('/auth/v1/admin/users')) {
       return { ok: true, status: 200, json: async () => ({ total: 11, users: [{ id: 'sample-user' }] }) };
     }
+    if (String(url).endsWith('/rest/v1/')) {
+      return { ok: true, status: 200, json: async () => ({
+        definitions: { profiles: { properties: { id: { type: 'string' }, username: { type: 'string' } } } }
+      }) };
+    }
     return { ok: true, status: 200, json: async () => [{ id: 'avatars', name: 'avatars' }] };
   };
 
@@ -27,6 +32,8 @@ test('source audit is metadata-only and performs only HEAD/GET requests', async 
   assert.equal(report.authUsers.exactCount, null);
   assert.equal(report.authUsers.usersReturnedInSample, 1);
   assert.deepEqual(report.storageBuckets.names, ['avatars']);
+  assert.equal(report.sourceSchema.status, 'ok');
+  assert.deepEqual(report.sourceSchema.tables.find((row) => row.table === 'profiles').columns.map((column) => column.name), ['id', 'username']);
   assert.equal(report.writesPerformed, 0);
   assert.equal(report.rowContentsExported, 0);
   assert.ok(calls.every((call) => ['HEAD', 'GET'].includes(call.method)));
