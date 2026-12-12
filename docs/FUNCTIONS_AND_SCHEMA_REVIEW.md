@@ -53,7 +53,7 @@
 | 12 | `sx_manage_user_data` | `appwrite/functions/manage-user-data` (`main.js`) | JWT + تنظيف تلوث النموذج الأولي + عزل المالك (`saveSettings`, `getSettings`, `listSavedPosts`, `listHiddenItems`, `toggleSavePost`, `hideItem`, `unhideItem`, `exportMyData`) | مفتاح Appwrite المؤقت `x-appwrite-key` (يُحقن تلقائياً لكل تنفيذ) \| افتراضي/اختياري: `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID`, `APPWRITE_DATABASE_ID` | جاهزة مستقلة (`package.json` + `shared/*` + `node-22`) |
 
 ### ج. متغيرات البيئة الفعلية المستخدمة في الكود (`appwrite/server-config.js` و`appwrite/sdk/server.js`)
-- إلزامية على الخادم/الوظائف (تُضبط في لوحة Appwrite Cloud لكل Function دون تضمينها في الكود):
+- مصادقة الخادم داخل الوظائف:
   - وظائف Appwrite Cloud تستخدم المفتاح المؤقت الذي يحقنه Appwrite في `req.headers['x-appwrite-key']`؛ تمرّره الوظيفة إلى `createServerServices({ request: req })`. لا تضبط `APPWRITE_API_KEY` ثابتاً داخل الوظائف. يظل `APPWRITE_API_KEY` خياراً محلياً منفصلاً لأدوات الإدارة خارج الوظائف.
 - اختيارية/افتراضية في `getServerAppwriteConfig()` و`verifyCronExecution()` (كما يوفرها Appwrite تلقائياً عبر `APPWRITE_FUNCTION_API_ENDPOINT` و`APPWRITE_FUNCTION_PROJECT_ID`):
   - `APPWRITE_FUNCTION_API_ENDPOINT` أو `APPWRITE_ENDPOINT` (الافتراضي: `https://fra.cloud.appwrite.io/v1`)
