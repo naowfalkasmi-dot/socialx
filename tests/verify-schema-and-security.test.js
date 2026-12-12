@@ -26,6 +26,7 @@ import {
 } from '../appwrite/permissions.js';
 import {
   authenticateCaller,
+  createServerServices,
   canUserReadStorageFile,
   deleteMatchingRows,
   listAllRows,
@@ -457,6 +458,15 @@ test('[Unit 08] node-appwrite v32.6.0 SDK Compatibility: واجهات الرسم
 // =====================================================================
 // القسم الثاني: اختبارات التكامل المحاكاة في الذاكرة (Mocked Integration Tests)
 // =====================================================================
+
+test('[Unit] Appwrite Functions use the per-execution x-appwrite-key', () => {
+  const deps = createServerServices({
+    request: { headers: { 'x-appwrite-key': 'ephemeral_function_key' } }
+  });
+  assert.equal(deps.apiKey, 'ephemeral_function_key');
+  assert.equal(deps.projectId, APPWRITE_PUBLIC_CONFIG.projectId);
+  assert.equal(deps.databaseId, getServerAppwriteConfig().databaseId);
+});
 
 test('[Mocked 09] Auth & Header Spoofing: يرفض غياب JWT أو JWT تالف أو تعارض x-appwrite-user-id أو حساب معطّل', async () => {
   const deps = createInMemoryAppwriteDeps();
