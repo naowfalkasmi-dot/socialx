@@ -37,7 +37,8 @@ async function multiFixture(tableRows) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'socialx-rel-check-'));
   const tables = [];
   for (const [table, rows] of Object.entries(tableRows)) {
-    const data = rows.map((row) => JSON.stringify(row)).join('\\n') + (rows.length ? '\\n' : '');
+    const newline = String.fromCharCode(10);
+    const data = rows.map((row) => JSON.stringify(row)).join(newline) + (rows.length ? newline : '');
     await fs.writeFile(path.join(root, `${table}.ndjson`), data);
     tables.push({
       table, status: 'complete', sourceColumns: [...new Set(rows.flatMap((row) => Object.keys(row)))],
