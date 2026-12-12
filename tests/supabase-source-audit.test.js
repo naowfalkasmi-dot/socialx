@@ -24,7 +24,8 @@ test('source audit is metadata-only and performs only HEAD/GET requests', async 
 
   assert.equal(report.tables.length, 16);
   assert.ok(report.tables.every((row) => row.count === 7));
-  assert.equal(report.authUsers.total, 11);
+  assert.equal(report.authUsers.exactCount, null);
+  assert.equal(report.authUsers.usersReturnedInSample, 1);
   assert.deepEqual(report.storageBuckets.names, ['avatars']);
   assert.equal(report.writesPerformed, 0);
   assert.equal(report.rowContentsExported, 0);
