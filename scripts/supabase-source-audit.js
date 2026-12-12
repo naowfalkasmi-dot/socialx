@@ -45,7 +45,7 @@ export async function runSourceAudit({
     source: new URL(baseUrl).host,
     generatedAt: new Date().toISOString(),
     tables: [],
-    authUsers: { status: 'not_checked' },
+    authUsers: { status: 'not_checked', exactCount: null },
     storageBuckets: { status: 'not_checked' },
     writesPerformed: 0,
     rowContentsExported: 0
@@ -78,10 +78,10 @@ export async function runSourceAudit({
         total: Number.isFinite(Number(payload.total)) ? Number(payload.total) : null
       };
     } else {
-      report.authUsers = { status: 'error', httpStatus: response.status, total: null };
+      report.authUsers = { status: 'error', httpStatus: response.status, exactCount: null };
     }
   } catch {
-    report.authUsers = { status: 'network_error', total: null };
+    report.authUsers = { status: 'network_error', exactCount: null };
   }
 
   try {
