@@ -10,8 +10,9 @@
     "lint": "node scripts/check-all.js",
     "check": "node scripts/check-all.js",
     "sync-functions": "node scripts/sync-appwrite-functions.js",
-    "test": "node --test tests/verify-schema-and-security.test.js tests/shadow-integration.test.js tests/appwrite-auth-and-paths.test.js",
-    "dry-run": "node setup-appwrite-schema.js"
+    "test": "node --test tests/verify-schema-and-security.test.js tests/shadow-integration.test.js tests/appwrite-auth-and-paths.test.js tests/supabase-source-audit.test.js",
+    "dry-run": "node setup-appwrite-schema.js",
+    "source-audit": "node scripts/supabase-source-audit.js"
   },
   "dependencies": {
     "express": "^5.3.0",
