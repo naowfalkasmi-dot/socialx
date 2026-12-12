@@ -59,3 +59,9 @@ test('auth.js permits Supabase fallback only after explicit temporary opt-in', (
   assert.equal(result.supabaseCalls, 1);
   assert.ok(result.window.sb);
 });
+
+test('auth.js never bypasses the one-time recovery secret with updateUser', () => {
+  assert.match(authSource, /completePasswordRecovery/);
+  assert.match(authSource, /استعادة كلمة السر الآمنة غير متوفرة/);
+  assert.doesNotMatch(authSource, /updateUser\(\s*\{\s*password\s*:\s*password\s*\}\s*\)/);
+});
