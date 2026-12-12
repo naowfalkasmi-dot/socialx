@@ -324,6 +324,7 @@ export async function deleteMatchingRows(
   }
   let deletedCount = 0;
   const attemptedIds = new Set();
+  let reachedEnd = false;
   for (let i = 0; i < maxBatches; i++) {
     const res = await tablesDB.listRows({
       databaseId,
@@ -331,7 +332,10 @@ export async function deleteMatchingRows(
       queries: [...baseQueries, Query.limit(batchSize)]
     });
     const batch = res?.rows || [];
-    if (batch.length === 0) break;
+    if (batch.length === 0) {
+      reachedEnd = true;
+      break;
+    }
     let progressed = 0;
     for (const row of batch) {
       if (!row?.$id || attemptedIds.has(row.$id)) continue;
@@ -350,7 +354,31 @@ export async function deleteMatchingRows(
         throw err;
       }
     }
-    if (batch.length < batchSize || progressed === 0) break;
+    if (batch.length < batchSize) {
+      reachedEnd = true;
+      break;
+    }
+    if (progressed === 0) {
+      const err = new Error('Deletion pagination stalled for table: ' + tableId);
+      err.statusCode = 503;
+      err.code = 'pagination_stalled';
+      throw err;
+    }
+  }
+
+  // Never report a successful cascade when the batch ceiling left matching rows behind.
+  if (!reachedEnd) {
+    const probe = await tablesDB.listRows({
+      databaseId,
+      tableId,
+      queries: [...baseQueries, Query.limit(1)]
+    });
+    if ((probe?.rows || []).length > 0) {
+      const err = new Error('Deletion batch limit exceeded for table: ' + tableId);
+      err.statusCode = 413;
+      err.code = 'pagination_limit_exceeded';
+      throw err;
+    }
   }
   return deletedCount;
 }
