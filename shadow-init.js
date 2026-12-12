@@ -1,8 +1,8 @@
 /**
  * SocialX - Appwrite Cloud Shadow Integration Initializer (Browser Safe)
  *
- * - يهيّئ عميل Appwrite Browser SDK باستخدام config.js و sdk/browser-client.js في وضع Shadow فقط.
- * - يُبقي Supabase مسؤولاً مؤقتاً عن تسجيل الدخول والبيانات الحالية دون استبدال window.sb.
+ * - يهيّئ عميل Appwrite Browser SDK منفصلاً لفحص الاتصال غير التدميري فقط.
+ * - جسر التوافق window.sb في التطبيق يستخدم Appwrite؛ هذا الفحص لا ينشئ بيانات ولا يثبت جاهزية Cloud E2E.
  * - لا ينشئ أي مستخدمين أو جداول أو بيانات تجريبية، ولا يحتوي على أي API Key.
  */
 
@@ -116,7 +116,7 @@ export function initAppwriteShadow(options = {}) {
     const statusEl = doc.getElementById('appwriteSdkStatus');
     if (statusEl) {
       statusEl.textContent = diag.initialized
-        ? '✅ Appwrite Browser SDK مهيّأ (Shadow Mode) | المصادقة والبيانات الحالية: Supabase'
+        ? '✅ Appwrite Browser SDK مهيّأ (فحص Shadow) | جسر المصادقة والبيانات: Appwrite (لم يُثبت Cloud E2E)'
         : '❌ تعذر تهيئة Appwrite Browser SDK: ' + (diag.error || 'غير معروف');
     }
     const endpointEl = doc.getElementById('appwriteEndpointText');
