@@ -67,12 +67,14 @@
 
 ### المرحلة د: ترحيل الملفات إلى باكت `socialx_media`
 
-| المصدر في Supabase Storage | التصنيف في Appwrite | الصلاحيات الإلزامية على الملف |
+| المصدر في Supabase Storage | تصنيف Appwrite المقترح (بعد التحقق فقط) | سياسة الملف المستهدفة |
 |---|---|---|
-| `avatars/<userId>/*` | `socialx_media` (نطاق اجتماعي) | `read("any")` أو `read("users")` حسب `SX_SOCIAL_READ_VISIBILITY` + `delete("user:<userId>")` |
-| `post-images/<userId>/*` | `socialx_media` (نطاق اجتماعي) | نفس صلاحيات النطاق الاجتماعي + `delete("user:<userId>")` |
-| `post-videos/<userId>/*` | `socialx_media` (نطاق اجتماعي) | نفس صلاحيات النطاق الاجتماعي + `delete("user:<userId>")` |
-| `match-photos/<userId>/*` (أو أي صورة تعارف) | `socialx_media` (نطاق `match_media` الخاص) | **حصراً** `read("user:<userId>")` و`delete("user:<userId>")`؛ وتُعرض فقط عبر `getMatchMedia` |
+| أي bucket/path اجتماعي مثبت الملكية والاستخدام | `social` | `read(users)` افتراضياً وفق `SOCIAL_READ_VISIBILITY=users_only` (أو `read(any)` فقط بقرار صريح) + حذف للمالك |
+| أي ملف شخصي/مسودة/خاص | `private` | قراءة وحذف للمالك فقط |
+| صور التعارف | `match_media` | قراءة وحذف للمالك فقط؛ لا تُفتح مباشرة للعامة |
+| مرفق محادثة خاصة | `direct_message` | قراءة للمالك والطرف الآخر المحدد فقط؛ حذف للمالك |
+
+**لا تفترض أسماء buckets أو مسارات المصدر أو المالك من أسماء المجلدات.** جرد المصدر أولاً. على مستوى باكت Appwrite `socialx_media` تبقى `fileSecurity: true` والصلاحيات محصورة في `create(users)` دون أي `read(any)` أو `read(users)` على مستوى الباكت. الصلاحيات أعلاه هي سياسة كل ملف وتُولّد عبر `appwrite/permissions.js`. راجع `docs/APPWRITE_STORAGE_MIGRATION_AUDIT.md` قبل تصميم أي ناقل.
 
 - صيغة الرابط المحفوظة في الجداول بعد الرفع:
   `https://fra.cloud.appwrite.io/v1/storage/buckets/socialx_media/files/<newFileId>/view?project=6b12205b003a632dc9f6`
