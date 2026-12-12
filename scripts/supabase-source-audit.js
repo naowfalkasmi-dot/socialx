@@ -47,6 +47,7 @@ export async function runSourceAudit({
     tables: [],
     authUsers: { status: 'not_checked', exactCount: null },
     storageBuckets: { status: 'not_checked' },
+    sourceSchema: { status: 'not_checked', tables: [] },
     writesPerformed: 0,
     rowContentsExported: 0
   };
@@ -84,6 +85,37 @@ export async function runSourceAudit({
     }
   } catch {
     report.authUsers = { status: 'network_error', exactCount: null };
+  }
+
+  // PostgREST OpenAPI document: schema metadata only, never row contents.
+  try {
+    const response = await fetchImpl(new URL('/rest/v1/', baseUrl), {
+      method: 'GET',
+      headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}`, Accept: 'application/openapi+json' }
+    });
+    if (response.ok) {
+      const payload = await response.json();
+      const definitions = payload.definitions || payload.components?.schemas || {};
+      report.sourceSchema = {
+        status: 'ok',
+        tables: TABLE_IDS.map((table) => {
+          const definition = definitions[table];
+          const properties = definition?.properties || {};
+          return {
+            table,
+            present: Boolean(definition),
+            columns: Object.entries(properties).map(([name, spec]) => ({
+              name,
+              type: spec?.type || spec?.format || 'unknown'
+            }))
+          };
+        })
+      };
+    } else {
+      report.sourceSchema = { status: 'error', httpStatus: response.status, tables: [] };
+    }
+  } catch {
+    report.sourceSchema = { status: 'network_error', tables: [] };
   }
 
   try {
