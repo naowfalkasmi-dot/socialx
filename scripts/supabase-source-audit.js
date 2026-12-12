@@ -74,8 +74,10 @@ export async function runSourceAudit({
     if (response.ok) {
       const payload = await response.json();
       report.authUsers = {
-        status: 'ok',
-        total: Number.isFinite(Number(payload.total)) ? Number(payload.total) : null
+        status: 'endpoint_ok',
+        exactCount: null,
+        usersReturnedInSample: Array.isArray(payload.users) ? payload.users.length : null,
+        note: 'Admin list sample is not an exact total.'
       };
     } else {
       report.authUsers = { status: 'error', httpStatus: response.status, exactCount: null };
