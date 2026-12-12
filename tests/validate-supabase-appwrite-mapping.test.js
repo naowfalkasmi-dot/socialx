@@ -32,6 +32,25 @@ async function fixture(rows, sourceColumns = ['id', 'username', 'age', 'active']
   return root;
 }
 
+
+async function multiFixture(tableRows) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'socialx-rel-check-'));
+  const tables = [];
+  for (const [table, rows] of Object.entries(tableRows)) {
+    const data = rows.map((row) => JSON.stringify(row)).join('\\n') + (rows.length ? '\\n' : '');
+    await fs.writeFile(path.join(root, `${table}.ndjson`), data);
+    tables.push({
+      table, status: 'complete', sourceColumns: [...new Set(rows.flatMap((row) => Object.keys(row)))],
+      exportedRows: rows.length, expectedRows: rows.length,
+      sha256: crypto.createHash('sha256').update(data).digest('hex')
+    });
+  }
+  await fs.writeFile(path.join(root, 'manifest.json'), JSON.stringify({
+    mode: 'read-only-table-export', writesPerformed: 0, tables
+  }));
+  return root;
+}
+
 test('mapping validator accepts valid data and performs no writes', async () => {
   const root = await fixture([
     { id: 'profile_1', username: 'alice', age: 25, active: true },
@@ -88,6 +107,71 @@ test('mapping validator blocks unmapped source columns and missing required targ
     assert.ok(codes.includes('required_source_column_missing'));
     assert.ok(codes.includes('unmapped_source_column'));
     assert.ok(codes.includes('required_value_missing'));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('mapping validator detects orphan cross-table references without exposing row values', async () => {
+  const root = await multiFixture({
+    profiles: [{ id: 'profile_1', user_id: 'user_1' }],
+    posts: [{ id: 'post_1', user_id: 'missing_user' }],
+    post_likes: [{ id: 'like_1', post_id: 'missing_post', user_id: 'user_1' }]
+  });
+  const relationSchema = [
+    { tableId: 'profiles', columns: [{ key: 'user_id', type: 'varchar', size: 36, required: true }], indexes: [] },
+    { tableId: 'posts', columns: [{ key: 'user_id', type: 'varchar', size: 36, required: true }], indexes: [] },
+    { tableId: 'post_likes', columns: [
+      { key: 'post_id', type: 'varchar', size: 36, required: true },
+      { key: 'user_id', type: 'varchar', size: 36, required: true }
+    ], indexes: [] }
+  ];
+  try {
+    const report = await validateExportAgainstAppwrite({
+      exportDir: root,
+      schema: relationSchema,
+      expectedTables: ['profiles', 'posts', 'post_likes'],
+      relationships: [
+        { sourceTable: 'posts', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' },
+        { sourceTable: 'post_likes', sourceColumn: 'post_id', targetTable: 'posts', targetKey: '$id' },
+        { sourceTable: 'post_likes', sourceColumn: 'user_id', targetTable: 'profiles', targetKey: 'user_id' }
+      ]
+    });
+    assert.equal(report.status, 'blocked');
+    assert.equal(report.issues.filter((issue) => issue.code === 'orphan_reference').length, 2);
+    assert.equal(JSON.stringify(report).includes('missing_user'), false);
+    assert.equal(JSON.stringify(report).includes('missing_post'), false);
+    assert.equal(report.writesPerformed, 0);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('mapping validator allows explicitly nullable self-references', async () => {
+  const root = await multiFixture({
+    post_comments: [
+      { id: 'comment_1', parent_comment_id: null },
+      { id: 'comment_2', parent_comment_id: 'comment_1' }
+    ]
+  });
+  const commentSchema = [{
+    tableId: 'post_comments',
+    columns: [{ key: 'parent_comment_id', type: 'varchar', size: 36, required: false }],
+    indexes: []
+  }];
+  try {
+    const report = await validateExportAgainstAppwrite({
+      exportDir: root,
+      schema: commentSchema,
+      expectedTables: ['post_comments'],
+      relationships: [{
+        sourceTable: 'post_comments', sourceColumn: 'parent_comment_id',
+        targetTable: 'post_comments', targetKey: '$id', nullable: true
+      }]
+    });
+    assert.equal(report.status, 'compatible');
+    assert.deepEqual(report.issues, []);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
