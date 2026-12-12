@@ -6,6 +6,7 @@
  * Credentials are read only from the process environment and are never printed.
  */
 import { TABLES } from '../appwrite/config.js';
+import { fileURLToPath } from 'node:url';
 
 const TABLE_IDS = Object.freeze(Object.values(TABLES));
 const DEFAULT_SUPABASE_URL = 'https://ouchxygnnujvrncvsagf.supabase.co';
@@ -142,7 +143,7 @@ export async function runSourceAudit({
 }
 
 const isDirectRun = process.argv[1] &&
-  new URL(import.meta.url).pathname === new URL(`file://${process.argv[1]}`).pathname;
+  fileURLToPath(import.meta.url) === process.argv[1];
 
 if (isDirectRun) {
   runSourceAudit().catch((error) => {
