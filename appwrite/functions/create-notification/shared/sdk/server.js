@@ -262,6 +262,7 @@ export async function listAllRows(
   const allRows = [];
   const seenIds = new Set();
   let offset = 0;
+  let reachedEnd = false;
   for (let page = 0; page < maxPages; page++) {
     const res = await tablesDB.listRows({
       databaseId,
@@ -277,8 +278,32 @@ export async function listAllRows(
       allRows.push(row);
       added++;
     }
-    if (batch.length < batchSize || added === 0) break;
+    if (batch.length < batchSize) {
+      reachedEnd = true;
+      break;
+    }
+    if (added === 0) {
+      const err = new Error('Pagination stalled for table: ' + tableId);
+      err.statusCode = 503;
+      err.code = 'pagination_stalled';
+      throw err;
+    }
     offset += batch.length;
+  }
+
+  // Probe one additional row so reaching maxPages never silently truncates an export.
+  if (!reachedEnd) {
+    const probe = await tablesDB.listRows({
+      databaseId,
+      tableId,
+      queries: [...baseQueries, Query.limit(1), Query.offset(offset)]
+    });
+    if ((probe?.rows || []).length > 0) {
+      const err = new Error('Pagination limit exceeded for table: ' + tableId);
+      err.statusCode = 413;
+      err.code = 'pagination_limit_exceeded';
+      throw err;
+    }
   }
   return allRows;
 }

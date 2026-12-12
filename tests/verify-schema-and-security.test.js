@@ -1449,6 +1449,30 @@ test('[Mocked 29] listAllRows & deleteMatchingRows Security: منع التمري
   );
   assert.equal(listed.length, 140);
 
+  // بلوغ الحد مع وجود صفوف إضافية يجب أن يفشل بدلاً من إرجاع تصدير مبتور بصمت.
+  await assert.rejects(
+    listAllRows(
+      deps.tablesDB,
+      deps.databaseId,
+      TABLES.MATCH_PASSES,
+      [appwriteSdk.Query.equal('from_user', 'user_alice')],
+      10,
+      2
+    ),
+    (err) => err.code === 'pagination_limit_exceeded' && err.statusCode === 413
+  );
+
+  // إذا كان العدد يساوي الحد تماماً، يثبت فحص الصفحة الإضافية أن التصدير مكتمل.
+  const exactLimit = await listAllRows(
+    deps.tablesDB,
+    deps.databaseId,
+    TABLES.MATCH_PASSES,
+    [appwriteSdk.Query.equal('from_user', 'user_bob')],
+    5,
+    1
+  );
+  assert.equal(exactLimit.length, 5);
+
   // محاكاة حذف متزامن للصف الأول (يرمي 404 مرة واحدة أثناء الحذف الجماعي)
   const baseDelete = deps.tablesDB.deleteRow.bind(deps.tablesDB);
   let simulatedRaceDone = false;
