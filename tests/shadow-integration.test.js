@@ -255,16 +255,18 @@ function createMinimalDomHarness() {
   return { document, byId, body, footer };
 }
 
-test('1. Public Appwrite config & Shadow mode keep Supabase responsible for auth and data', () => {
+test('1. Public Appwrite config identifies the Appwrite runtime bridge and separate shadow ping', () => {
   assert.equal(APPWRITE_PUBLIC_CONFIG.endpoint, 'https://fra.cloud.appwrite.io/v1');
   assert.equal(APPWRITE_PUBLIC_CONFIG.projectId, '6b12205b003a632dc9f6');
   assert.equal(APPWRITE_PUBLIC_CONFIG.databaseId, '6b1223940018bf1d501d');
   assert.equal(APPWRITE_PUBLIC_CONFIG.storageBucketId, 'socialx_media');
-  assert.equal(SHADOW_INTEGRATION_CONFIG.authProvider, 'supabase');
-  assert.equal(SHADOW_INTEGRATION_CONFIG.dataProvider, 'supabase');
+  assert.equal(SHADOW_INTEGRATION_CONFIG.authProvider, 'appwrite');
+  assert.equal(SHADOW_INTEGRATION_CONFIG.dataProvider, 'appwrite');
   assert.equal(SHADOW_INTEGRATION_CONFIG.appwriteMode, 'shadow_sdk');
 
   const authJs = fs.readFileSync(path.join(ROOT, 'auth.js'), 'utf8');
+  assert.match(authJs, /window\.SocialXAppwriteBridge/);
+  assert.match(authJs, /window\.SOCIALX_ALLOW_SUPABASE_FALLBACK !== true/);
   assert.match(authJs, /supabase\.createClient/);
   assert.match(authJs, /persistSession:\s*true/);
   assert.match(authJs, /window\.sb\s*=\s*sb/);
@@ -294,7 +296,7 @@ test('3. shadow-init.js initializes browser-client cleanly without API keys and 
 
   const shadow = initAppwriteShadow({ appwriteSdk: sdk, win, doc: dom.document });
   assert.equal(shadow.initialized, true);
-  assert.equal(shadow.authProvider, 'supabase');
+  assert.equal(shadow.authProvider, 'appwrite');
   assert.equal(win.SocialXAppwrite, shadow);
   assert.equal(dom.byId.get('appwriteEndpointText').textContent, 'https://fra.cloud.appwrite.io/v1');
   assert.equal(dom.byId.get('appwriteProjectText').textContent, '6b12205b003a632dc9f6');
