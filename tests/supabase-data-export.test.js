@@ -26,11 +26,11 @@ function createMockFetch({ total = 2, pageRows = null, failOnOffset = null, omit
       ]));
       return response({ json: { definitions } });
     }
-    if (options.method === 'HEAD') return response({ rows: [], contentRange: \`0-0/\${total}\` });
+    if (options.method === 'HEAD') return response({ rows: [], contentRange: '0-0/' + total });
     const start = Number(options.headers.Range.split('-')[0]);
     if (failOnOffset === start) throw new Error('simulated network interruption');
     const rows = pageRows ? pageRows(start) : start === 0 ? [{ id: 'a', user_id: 'u1' }, { id: 'b', user_id: 'u2' }] : [];
-    return response({ rows, contentRange: \`0-\${Math.max(0, total - 1)}/\${total}\` });
+    return response({ rows, contentRange: '0-' + Math.max(0, total - 1) + '/' + total });
   };
   return { fetchImpl, calls };
 }
