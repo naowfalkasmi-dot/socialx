@@ -54,7 +54,8 @@ test('mapping validator accepts valid data and performs no writes', async () => 
 test('mapping validator blocks invalid row ids, type/range/length errors and unique collisions', async () => {
   const root = await fixture([
     { id: 'bad id', username: 'this_username_is_too_long', age: 17, active: 'yes' },
-    { id: 'bad id', username: 'this_username_is_too_long', age: 101, active: true }
+    { id: 'profile_2', username: 'this_username_is_too_long', age: 101, active: true },
+    { id: 'profile_2', username: 'this_username_is_too_long', age: 25, active: true }
   ]);
   try {
     const report = await validateExportAgainstAppwrite({
@@ -96,12 +97,11 @@ test('mapping validator rejects modified export bytes by SHA-256', async () => {
   const root = await fixture([{ id: 'profile_1', username: 'alice', age: 25 }]);
   try {
     await fs.appendFile(path.join(root, 'profiles.ndjson'), ' ');
-    await assert.rejects(
-      () => validateExportAgainstAppwrite({
-        exportDir: root, schema, expectedTables: ['profiles']
-      }),
-      /sha256_mismatch/
-    );
+    const report = await validateExportAgainstAppwrite({
+      exportDir: root, schema, expectedTables: ['profiles']
+    });
+    assert.equal(report.status, 'blocked');
+    assert.ok(report.issues.some((issue) => issue.code === 'sha256_mismatch'));
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
