@@ -31,7 +31,7 @@ const ALLOWED_NOTIFICATION_TYPES = new Set(['like', 'comment', 'follow', 'match'
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
-    const deps = customDeps || createServerServices();
+    const deps = customDeps || createServerServices({ request: req });
     const { tablesDB, databaseId, decisionFlags } = deps;
     const auth = await authenticateCaller(req, deps);
     const body = parseJsonBody(req);
