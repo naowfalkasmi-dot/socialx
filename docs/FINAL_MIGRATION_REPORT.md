@@ -11,10 +11,10 @@
 
 ## 1. الخلاصة التنفيذية
 
-تم استكمال تهيئة ومراجعة جميع وحدات المتصفح الـ 13، وطبقة التوافق (`appwrite/auth-v1.js` و`appwrite/sb-adapter.js`)، ومخطط قاعدة البيانات ذي الجداول الـ 16 (`setup-appwrite-schema.js`)، والوظائف الخادمية الـ 12 (`appwrite.json`)، مع إصلاح العيوب المكتشفة في المراجعة النهائية وإضافة اختبارات ارتداد لها.
+توجد في الفرع طبقة توافق Appwrite، وتعريفات 16 جدولاً، و12 وظيفة خادمية، وأدوات فحص/تصدير محلية. أُصلح في هذه الجولة تمرير مفتاح Appwrite المؤقت `x-appwrite-key` إلى الوظائف الاثنتي عشرة، وأضيفت اختبارات ارتداد لهذا المسار. هذا يصف جاهزية الشيفرة للاختبار، لا تشغيل التطبيق على Appwrite.
 
 > **بيان صريح حول التشغيل السحابي**:
-> تطبيق SocialX **لا يعمل فعلياً على Appwrite Cloud بعد**؛ جميع الفحوصات والاختبارات الـ **53** نُفّذت محلياً في بيئة محاكاة (`In-Memory Appwrite Runtime + Real Function Handlers`) لعدم توفر مفاتيح الإدارة (`APPWRITE_API_KEY`، `SUPABASE_SERVICE_ROLE_KEY`) أو صلاحية Push إلى GitHub داخل هذه البيئة المعزولة. التطبيق **مكتمل وجاهز برمجياً** للخطوات السحابية المذكورة في `docs/APPWRITE_CLOUD_DEPLOYMENT_CHECKLIST.md`.
+> تطبيق SocialX **لم ينتقل إلى Appwrite Cloud ولم يُثبت أنه يعمل سحابياً**. نجح GitHub Actions على commit `e131c529...` بفحص المستودع و`77/77` اختباراً؛ هذه اختبارات شيفرة ومحاكاة وليست Cloud E2E. كما أن `appwrite/config.js` ما زال يحدد `authProvider: 'supabase'` و`dataProvider: 'supabase'`. لا يوجد backup قابل للاستعادة تم التحقق منه، ولا جرد فعلي لملفات Supabase، ولا استيراد Auth/Storage/Rows إلى Appwrite. لذلك الحالة **غير جاهزة للإنتاج أو Cutover**.
 
 ---
 
@@ -23,7 +23,7 @@
 | الوحدة | الدور الوظيفي | تكامل Appwrite المعتمد |
 |---|---|---|
 | `index.html` | ترتيب تحميل صارم للسكربتات | `appwrite/sdk/browser-client.js` ← `appwrite/config.js` ← `appwrite/auth-v1.js` ← `appwrite/sb-adapter.js` ← `auth.js` قبل جميع وحدات التطبيق |
-| `auth.js` | تهيئة `window.sb` + استعادة كلمة السر | يفعّل `Appwrite Bridge` فقط؛ يرفض التحويل الصامت إلى Supabase ويظهر `#appwriteErrorBanner` (التحويل اليدوي متاح فقط عبر `SOCIALX_ALLOW_SUPABASE_FALLBACK = true`) |
+| `auth.js` | تهيئة `window.sb` + استعادة كلمة السر | يحتوي مسار توافق Appwrite، لكن مزود المصادقة/البيانات المحدد في `appwrite/config.js` ما زال Supabase؛ لا يُعد هذا Cutover إلى Appwrite |
 | `settings.js` | الإعدادات وتحديث البريد وكلمة السر وتصدير البيانات | يتحقق من `currentPassword` عند تغيير البريد أو كلمة السر، ويدعم `user_settings` وتصدير/حذف بيانات المستخدم عبر `sx_manage_user_data` |
 | `posts.js` | المنشورات، المحفوظات، المخفيات، الإعجابات، التعليقات | يربط `posts`, `post_likes`, `post_comments`, `saved_posts`, `hidden_items` مع عزل المستخدمين، **وتنظيف الملفات المرفوعة تلقائياً عند فشل الإدراج** |
 | `composer.js` | محرر المنشورات والصور والريلز والقصص | يرفع إلى `socialx_media` عبر الجسر **وينظف الملفات المرفوعة تلقائياً عند فشل إدراج المنشور أو القصة** |
@@ -68,10 +68,10 @@
 | نوع الفحص | الأمر | النتيجة | نوع البيئة |
 |---|---|---|---|
 | فحص الشيفرة والأمان والوظائف المستقلة | `npm run check` | ناجح (`89` ملف JS + `12` وظيفة مستقلة، `0` أسرار مكشوفة) | محلي / فحص ساكن |
-| اختبار المخطط والجداول والأمان | `tests/verify-schema-and-security.test.js` | ناجح (`29/29`) | محلي / محاكاة |
-| اختبار المصادقة والواجهة ومسارات التطبيق | `tests/appwrite-auth-and-paths.test.js` | ناجح (`19/19`) | محلي / محاكاة |
-| اختبار تكامل وضع الظل الأساسي | `tests/shadow-integration.test.js` | ناجح (`5/5`) | محلي / فحص ساكن |
+| اختبار المخطط والجداول والأمان | `tests/verify-schema-and-security.test.js` | ضمن نجاح `77/77` في CI | GitHub Actions / محاكاة |
+| اختبار المصادقة والواجهة ومسارات التطبيق | `tests/appwrite-auth-and-paths.test.js` | ضمن نجاح `77/77` في CI | GitHub Actions / محاكاة |
+| اختبار تكامل وضع الظل الأساسي | `tests/shadow-integration.test.js` | ضمن نجاح `77/77` في CI | GitHub Actions / فحص ساكن |
 | المعاينة الجافة للمخطط بدون اتصال | `npm run dry-run` | ناجح (`16` جدولاً + `socialx_media`) | محلي فقط |
 | فحص وصول نقطة اتصال Appwrite Cloud | `GET https://fra.cloud.appwrite.io/v1/health/version` | استجابة HTTP `200` | سحابي (قراءة صحة فقط) |
 | فحص نقطة اتصال Supabase الموروثة | `ouchxygnnujvrncvsagf.supabase.co` | تعذر حل الاسم (`DNS Could not resolve host`) من داخل الحاوية | شبكة الحاوية |
-| النشر الفعلي للمخطط والوظائف وترحيل البيانات | `setup-appwrite-schema.js --apply` / `appwrite push` | **لم يُنفّذ** لعدم توفر المفاتيح وصلاحيات Appwrite CLI | سحابي (بانتظار التنفيذ اليدوي) |
+| النشر الفعلي للمخطط والوظائف وترحيل البيانات | `setup-appwrite-schema.js --apply` / `appwrite push` | **لم يُنفّذ**؛ لا يوجد اعتماد تشغيلي أو موافقة محددة على كتابة Cloud حتى الآن | سحابي (محظور حتى اكتمال بوابات الأمان) |
