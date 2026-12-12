@@ -6,7 +6,14 @@ import { TABLES } from '../appwrite/config.js';
 
 const EXPECTED_TABLES = Object.values(TABLES);
 
-function compareIds(left, right) {\n  if (typeof left === 'number' && typeof right === 'number') return left - right;\n  const a = String(left);\n  const b = String(right);\n  return a < b ? -1 : a > b ? 1 : 0;\n}\n\nasync function sha256File(filePath) {
+function compareIds(left, right) {
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  const a = String(left);
+  const b = String(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+async function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
   hash.update(await fs.readFile(filePath));
   return hash.digest('hex');
