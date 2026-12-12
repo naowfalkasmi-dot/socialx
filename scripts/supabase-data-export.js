@@ -35,7 +35,7 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-async function exists(filePath) {
+function compareIds(left, right) {\n  if (typeof left === 'number' && typeof right === 'number') return left - right;\n  const a = String(left);\n  const b = String(right);\n  return a < b ? -1 : a > b ? 1 : 0;\n}\n\nasync function exists(filePath) {
   return fs.access(filePath).then(() => true).catch(() => false);
 }
 
@@ -121,7 +121,7 @@ export async function exportSupabaseTables({
     const finalPath = path.join(resolvedOutput, `${table}.ndjson`);
     const partialPath = `${finalPath}.part`;
     const state = checkpoint.tables[table] || {
-      offset: 0, byteOffset: 0, expectedTotal: null, complete: false
+      offset: 0, byteOffset: 0, expectedTotal: null, lastId: null, complete: false
     };
     const expectedTotal = sourceSchema[table].expectedTotal;
 
