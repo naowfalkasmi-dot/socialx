@@ -42,7 +42,7 @@ async function isAuthorizedModerator(auth, deps, decisionFlags) {
 export async function handle(context, customDeps = null) {
   const { req, res, error: logError } = context;
   try {
-    const deps = customDeps || createServerServices();
+    const deps = customDeps || createServerServices({ request: req });
     const { tablesDB, databaseId } = deps;
     const decisionFlags = deps.decisionFlags || DEFAULT_DECISION_FLAGS;
     const auth = await authenticateCaller(req, deps);
