@@ -385,9 +385,15 @@
         var res = await account.createRecovery({ email: trimmed, url: recoveryUrl });
         return { data: res, error: null };
       } catch (err) {
+        var recoveryCode = Number(err && (err.code || err.status) || 0);
+        var recoveryType = String(err && err.type || '').toLowerCase();
+        // Avoid disclosing whether an email address has a registered account.
+        if (recoveryCode === 404 || recoveryType.includes('user_not_found')) {
+          return { data: null, error: null };
+        }
         return {
           data: null,
-          error: { code: Number(err && err.code || 0), message: translateAppwriteAuthError(err), raw: err }
+          error: { code: recoveryCode, message: translateAppwriteAuthError(err), raw: err }
         };
       }
     }
@@ -427,6 +433,13 @@
     }
 
     async function updateUser(attrs) {
+      attrs = attrs || {};
+      if (attrs.email !== undefined && attrs.password !== undefined) {
+        return {
+          data: { user: null },
+          error: { code: 400, message: 'نفّذ تغيير البريد وكلمة السر كلّاً على حدة' }
+        };
+      }
       try {
         var updated = null;
         if (attrs && attrs.email !== undefined) {
