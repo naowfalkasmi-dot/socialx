@@ -49,8 +49,6 @@ export function validateInventory(report) {
         !Number.isInteger(bucket.prefixesCompleted) || bucket.prefixesCompleted < 1) {
       fail('Inventory bucket is missing objects, fileCount, or completed-prefix metadata.');
     }
-    if (bucket.fileCount !== bucket.objects.length) summary.bucketCountMismatches += 1;
-
     const paths = new Set();
     for (const object of bucket.objects) {
       if (!object || typeof object.path !== 'string' || !object.path || object.path.startsWith('/') ||
@@ -77,6 +75,7 @@ export function validateInventory(report) {
       const extension = filename.includes('.') ? filename.split('.').pop().toLowerCase() : '';
       if (!ALLOWED_EXTENSIONS.has(extension)) summary.unsupportedExtensions += 1;
     }
+    if (bucket.fileCount !== paths.size) summary.bucketCountMismatches += 1;
   }
 
   const blockers = summary.duplicateObjects + summary.missingSize + summary.missingMime +
