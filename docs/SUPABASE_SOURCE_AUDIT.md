@@ -22,9 +22,17 @@
 
 ```powershell
 $env:SUPABASE_URL = "https://ouchxygnnujvrncvsagf.supabase.co"
-$env:SUPABASE_SERVICE_ROLE_KEY = Read-Host "Paste the Supabase service role key"
-npm run source-audit
-Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
+$secure = Read-Host "Supabase service role key" -AsSecureString
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $env:SUPABASE_SERVICE_ROLE_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+  npm run source-audit
+}
+finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+  Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY -ErrorAction SilentlyContinue
+  $secure.Dispose()
+}
 ```
 
 احتفظ بالمخرجات محلياً في مكان آمن. لا ترفع تقريراً يتضمن أي معلومات تشغيلية حساسة إلى GitHub.
