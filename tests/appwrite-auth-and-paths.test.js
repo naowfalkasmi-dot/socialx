@@ -562,7 +562,15 @@ test('Auth V1 lifecycle: signUp, signIn, sessions, expiration, recovery, updateU
   assert.equal(reSignIn.error, null);
   assert.equal(reSignIn.data.user.email, 'alice@example.com');
 
-  // 5. تحديث البريد الإلكتروني (رفض بدون currentPassword ثم نجاح معها)
+  // 5. رفض تغيير البريد وكلمة السر في طلب واحد حتى لا يحدث تحديث جزئي ملتبس.
+  const mixedCredentialUpdate = await sb.auth.updateUser({
+    email: 'alice.new@example.com',
+    password: 'AnotherPassword99!',
+    currentPassword: 'Password123!'
+  });
+  assert.equal(mixedCredentialUpdate.error.code, 400);
+
+  // 6. تحديث البريد الإلكتروني (رفض بدون currentPassword ثم نجاح معها)
   const emailNoPass = await sb.auth.updateUser({ email: 'alice.new@example.com' });
   assert.ok(emailNoPass.error);
   const emailOk = await sb.auth.updateUser({ email: 'alice.new@example.com', currentPassword: 'Password123!' });
@@ -584,7 +592,13 @@ test('Auth V1 lifecycle: signUp, signIn, sessions, expiration, recovery, updateU
   assert.equal(sb.authService.canAccessPage('profile'), false);
   assert.equal(sb.authService.canAccessPage('about'), true);
 
-  // 8. استعادة كلمة السر (resetPasswordForEmail -> parseRecoveryParams -> completePasswordRecovery)
+  // 9. لا يكشف مسار الاستعادة إن كان البريد غير موجود.
+  const unknownRecovery = await sb.auth.resetPasswordForEmail('not-registered@socialx.io', {
+    redirectTo: 'https://naowfalkasmi-dot.github.io/'
+  });
+  assert.equal(unknownRecovery.error, null);
+
+  // 10. استعادة كلمة السر (resetPasswordForEmail -> parseRecoveryParams -> completePasswordRecovery)
   const recReq = await sb.auth.resetPasswordForEmail('alice.new@example.com', {
     redirectTo: 'https://naowfalkasmi-dot.github.io/'
   });
