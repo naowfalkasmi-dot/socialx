@@ -19,15 +19,15 @@ export const APPWRITE_PUBLIC_CONFIG = Object.freeze({
 export const SHADOW_INTEGRATION_CONFIG = Object.freeze({
   version: 'SocialX Shadow V1',
   appwriteMode: 'shadow_sdk',
-  authProvider: 'supabase',
-  dataProvider: 'supabase',
+  authProvider: 'appwrite',
+  dataProvider: 'appwrite',
   sdkVersion: '29.5.0',
   dataMigrationEnabled: false
 });
 
 export const AUTH_V1_CONFIG = Object.freeze({
   version: 'SocialX Auth V1',
-  provider: 'supabase',
+  provider: 'appwrite',
   mode: 'shadow_sdk',
   sdkVersion: '29.5.0',
   emailPasswordEnabled: true,
