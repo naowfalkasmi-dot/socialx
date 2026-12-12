@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { TABLES } from '../appwrite/config.js';
 
@@ -181,7 +182,7 @@ export async function exportSupabaseTables({
   return { ...manifest, outputDir: resolvedOutput, status: 'complete' };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   if (!process.argv.includes('--export')) {
     console.log('Read-only export is disabled by default. Review docs/SUPABASE_DATA_EXPORT.md, then run with --export.');
   } else {
