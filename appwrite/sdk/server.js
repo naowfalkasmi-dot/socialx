@@ -23,13 +23,16 @@ export function createServerServices(options = {}) {
   const srvCfg = getServerAppwriteConfig();
   const endpoint = options.endpoint || srvCfg.endpoint;
   const projectId = options.projectId || srvCfg.projectId;
-  const apiKey = options.apiKey || srvCfg.apiKey;
+  // Appwrite injects a short-lived, scope-limited key per Function execution.
+  // Prefer the request's x-appwrite-key; keep explicit/static keys for local tooling only.
+  const requestApiKey = getHeader(options.request?.headers, 'x-appwrite-key');
+  const apiKey = options.apiKey || requestApiKey || srvCfg.apiKey || process.env.APPWRITE_FUNCTION_API_KEY || '';
   const databaseId = options.databaseId || srvCfg.databaseId;
   const storageBucketId = options.storageBucketId || srvCfg.storageBucketId;
   const cronSecret = options.cronSecret || srvCfg.cronSecret;
 
   if (!apiKey) {
-    throw new Error('مفقود APPWRITE_API_KEY على الخادم: لا يمكن إنشاء خدمات الخادم الموثوقة');
+    throw new Error('مفقود مفتاح Appwrite للخادم: لم يصل x-appwrite-key ولم يُضبط مفتاح محلي آمن');
   }
 
   const adminClient = new Client()
