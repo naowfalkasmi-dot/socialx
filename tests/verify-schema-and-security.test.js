@@ -467,21 +467,26 @@ test('[Unit] Appwrite Functions use the per-execution x-appwrite-key', () => {
   assert.equal(deps.projectId, APPWRITE_PUBLIC_CONFIG.projectId);
   assert.equal(deps.databaseId, getServerAppwriteConfig().databaseId);
 
-  // Scheduled executions must validate the same short-lived key Appwrite injected.
+  // Scheduled executions require Appwrite's trigger, execution ID, and ephemeral key headers.
   assert.equal(verifyCronExecution({
     headers: {
       'x-appwrite-trigger': 'schedule',
+      'x-appwrite-execution-id': 'exec_scheduled_1',
       'x-appwrite-key': 'ephemeral_function_key'
     }
   }, deps), true);
   assert.equal(verifyCronExecution({
     headers: {
       'x-appwrite-trigger': 'schedule',
-      'x-appwrite-key': 'attacker_supplied_key'
+      'x-appwrite-key': 'ephemeral_function_key'
     }
   }, deps), false);
   assert.equal(verifyCronExecution({
-    headers: { 'x-appwrite-key': 'ephemeral_function_key' }
+    headers: {
+      'x-appwrite-trigger': 'http',
+      'x-appwrite-execution-id': 'exec_http_1',
+      'x-appwrite-key': 'ephemeral_function_key'
+    }
   }, deps), false);
 });
 
@@ -522,10 +527,12 @@ test('[Mocked 09] Auth & Header Spoofing: يرفض غياب JWT أو JWT تال�
     (err) => err.statusCode === 403
   );
 
-  // CRON مزيف بدون مفتاح أو سر خادمي -> false
+  // CRON يتطلب بيانات تنفيذ Appwrite؛ المفتاح وحده أو السر وحده لا يكفيان.
   assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule' } }, deps), false);
-  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-key': 'test_server_api_key' } }, deps), true);
-  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-cron-secret': 'test_cron_secret' } }, deps), true);
+  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-key': 'test_server_api_key' } }, deps), false);
+  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_secret_only', 'x-cron-secret': 'test_cron_secret' } }, deps), false);
+  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_test_1', 'x-appwrite-key': 'test_server_api_key' } }, deps), true);
+  assert.equal(verifyCronExecution({ headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_test_2', 'x-appwrite-key': 'ephemeral_function_key', 'x-cron-secret': 'test_cron_secret' } }, deps), true);
 });
 
 test('[Mocked 10] Storage Read Isolation & Non-Owner Delete Prevention: عزل الملفات الخاصة والمحظورة ومنع حذف ملفات الغير', async () => {
@@ -722,7 +729,7 @@ test('[Mocked 13] Stories & CRON Hardening: حجب القصص المنتهية �
 
   // CRON موثق -> ينظف القصة المنتهية وملفها مع الإبقاء على النشطة
   const okCron = await handleCleanStories({
-    req: { headers: { 'x-appwrite-trigger': 'schedule', 'x-cron-secret': 'test_cron_secret' }, body: {} },
+    req: { headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_story_cleanup', 'x-appwrite-key': 'ephemeral_function_key', 'x-cron-secret': 'test_cron_secret' }, body: {} },
     res: makeRes()
   }, deps);
   assert.equal(okCron.statusCode, 200);
@@ -971,7 +978,7 @@ test('[Mocked 20] CRON Multi-Batch Pagination: تنظيف أكثر من 100 قص
   }
 
   const cronRes = await handleCleanStories({
-    req: { headers: { 'x-appwrite-trigger': 'schedule', 'x-cron-secret': 'test_cron_secret' }, body: {} },
+    req: { headers: { 'x-appwrite-trigger': 'schedule', 'x-appwrite-execution-id': 'exec_story_cleanup', 'x-appwrite-key': 'ephemeral_function_key', 'x-cron-secret': 'test_cron_secret' }, body: {} },
     res: makeRes()
   }, deps);
   assert.equal(cronRes.statusCode, 200);

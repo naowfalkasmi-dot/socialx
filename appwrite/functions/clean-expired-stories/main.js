@@ -1,6 +1,6 @@
 /**
  * Appwrite Function: sx_clean_expired_stories (V5 CRON Scheduled Job)
- * يتطلب ترويسة الجدولة الرسمية + إثبات تنفيذ خادمي (x-appwrite-key أو x-cron-secret) لمنع الاستدعاء العشوائي عبر HTTP
+ * يتطلب بيانات تنفيذ الجدولة التي يضيفها Appwrite (trigger + execution ID + ephemeral key)، مع سر إضافي اختياري
  */
 import { TABLES } from './shared/server-config.js';
 import {

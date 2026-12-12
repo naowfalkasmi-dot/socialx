@@ -158,25 +158,26 @@ export async function authenticateCaller(req, deps = {}) {
 }
 
 /**
- * التحقق الصارم من تنفيذ مهام CRON المجدولة (يتطلب مشغل الجدولة + إثبات تنفيذ خادمي)
+ * التحقق من تنفيذ CRON عبر بيانات التنفيذ التي يضيفها Appwrite.
+ * لا نقارن x-appwrite-key بـ deps.apiKey لأن deps.apiKey مشتق من الترويسة نفسها.
+ * يتطلب التنفيذ المجدول trigger + execution ID + المفتاح المؤقت الذي يحقنه Appwrite.
+ * يمكن فرض APPWRITE_CRON_SECRET إضافي عند الحاجة.
  */
 export function verifyCronExecution(req, deps = {}) {
   const headers = req?.headers || {};
-  const trigger = getHeader(headers, 'x-appwrite-trigger');
-  if (trigger !== 'schedule') {
-    return false;
-  }
-  if (deps.isTrustedCron === true) {
-    return true;
-  }
-  const suppliedKey = getHeader(headers, 'x-appwrite-key');
-  const suppliedSecret = getHeader(headers, 'x-cron-secret');
-  const expectedKey = deps.apiKey || process.env.APPWRITE_API_KEY || '';
-  const expectedSecret = deps.cronSecret || process.env.APPWRITE_CRON_SECRET || '';
+  if (getHeader(headers, 'x-appwrite-trigger') !== 'schedule') return false;
 
-  if (expectedKey && suppliedKey && suppliedKey === expectedKey) return true;
-  if (expectedSecret && suppliedSecret && suppliedSecret === expectedSecret) return true;
-  return false;
+  const executionId = getHeader(headers, 'x-appwrite-execution-id').trim();
+  const suppliedKey = getHeader(headers, 'x-appwrite-key').trim();
+  if (!executionId || !suppliedKey) return false;
+
+  if (deps.isTrustedCron === true) return true;
+
+  const suppliedSecret = getHeader(headers, 'x-cron-secret');
+  const expectedSecret = deps.cronSecret || process.env.APPWRITE_CRON_SECRET || '';
+  if (expectedSecret) return suppliedSecret === expectedSecret;
+
+  return true;
 }
 
 export function rejectSpoofedIdentity(
